@@ -67,9 +67,11 @@ function toConfig(seat: Seat): PlayerConfig {
 }
 
 const price = (m: ModelInfo) =>
-  m.promptPrice === 0 && m.completionPrice === 0
-    ? "free"
-    : `$${m.promptPrice}/$${m.completionPrice} per M`;
+  m.pricingKnown === false
+    ? "pricing unavailable"
+    : m.promptPrice === 0 && m.completionPrice === 0
+      ? "free"
+      : `$${m.promptPrice}/$${m.completionPrice} per M`;
 
 export function Setup({ onStart }: { onStart: (id: string) => void }) {
   const [seats, setSeats] = useState(loadSeats);
@@ -83,7 +85,30 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.models().then(setCatalog, (e: Error) => setError(e.message));
+    api.models().then(
+      (data) => {
+        setCatalog(data);
+        const preferred =
+          data.recommended.find((id) => data.models.some((m) => m.id === id)) ??
+          data.models.find((m) => m.id !== "local/random-mover")?.id ??
+          "local/random-mover";
+        setSeats(
+          (current) =>
+            Object.fromEntries(
+              (["w", "b"] as const).map((color) => {
+                const seat = current[color];
+                return [
+                  color,
+                  data.models.some((m) => m.id === seat.model)
+                    ? seat
+                    : { ...seat, model: preferred, reasoning: "" },
+                ];
+              }),
+            ) as Record<Color, Seat>,
+        );
+      },
+      (e: Error) => setError(e.message),
+    );
     api.health().then(setHealth, () => {});
   }, []);
 
@@ -118,15 +143,16 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
         Every move is graded by Stockfish. Watch the AI think, scheme and occasionally hallucinate a
         queen.
       </p>
-      {health && !health.openrouter && usesLlm && (
+      {health && !health.llm && usesLlm && (
         <div className="banner warn">
-          The server has no <code>OPENROUTER_API_KEY</code>, so only the offline Random mover will
-          work. Add the key to <code>.env</code> and restart.
+          The server is missing the API key for {health.provider}, so only the offline Random mover
+          will work. Add the provider’s key to <code>.env</code> and restart.
         </div>
       )}
       {catalog && !catalog.live && (
         <div className="banner">
-          Couldn't reach OpenRouter for the live model list. Showing the built-in picks.
+          Couldn’t load the provider’s model list. Select an available model or enter a model ID
+          below.
         </div>
       )}
       <div className="seats">
@@ -207,7 +233,7 @@ function SeatCard({
             >
               {!byId.has(seat.model) && <option value={seat.model}>{seat.model}</option>}
               {recommended.length > 0 && (
-                <optgroup label="Recommended cheap models">
+                <optgroup label="Suggested models">
                   {recommended.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name} · {price(m)}
@@ -215,7 +241,7 @@ function SeatCard({
                   ))}
                 </optgroup>
               )}
-              <optgroup label={`All tool-capable models (${models.length}), cheapest first`}>
+              <optgroup label={`Available models (${models.length})`}>
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name} · {price(m)}
@@ -225,9 +251,9 @@ function SeatCard({
             </select>
           </label>
           <label>
-            …or any OpenRouter model id
+            …or a model ID from your configured provider
             <input
-              placeholder="e.g. openai/gpt-5-nano"
+              placeholder="Model ID"
               value={seat.customModel}
               onChange={(e) => onChange({ customModel: e.target.value })}
             />
@@ -268,7 +294,7 @@ function SeatCard({
             />
             Training wheels: show the AI its legal moves
           </label>
-          {chosen && (
+          {chosen && chosen.pricingKnown !== false && (
             <p className="hint">
               ≈ {formatUsd(estimateGameCost(chosen, Boolean(seat.reasoning)))} per 40-move game
             </p>

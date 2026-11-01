@@ -150,10 +150,16 @@ export interface ModelInfo {
   /** USD per million tokens. */
   promptPrice: number;
   completionPrice: number;
+  /** False when the provider does not publish prices in its model catalog. */
+  pricingKnown?: boolean;
   reasoning: boolean;
 }
 
+export type LlmProvider = "openrouter" | "openai" | "anthropic" | "ollama" | "compatible";
+
 export interface Health {
   openrouter: boolean;
+  provider: LlmProvider;
+  llm: boolean;
   stockfish: boolean;
 }

@@ -9,7 +9,7 @@ function setup() {
   const app = createApp({
     store: new GameStore(deps({ llm })),
     models: async () => ({ models: [], recommended: [], live: false }),
-    health: () => ({ openrouter: false, stockfish: true }),
+    health: () => ({ openrouter: false, provider: "openrouter", llm: false, stockfish: true }),
   });
   const post = (path: string, body: unknown) =>
     app.request(path, {
@@ -101,6 +101,8 @@ describe("HTTP API", () => {
     const { app } = setup();
     expect(await (await app.request("/api/health")).json()).toEqual({
       openrouter: false,
+      provider: "openrouter",
+      llm: false,
       stockfish: true,
     });
     expect(await (await app.request("/api/models")).json()).toMatchObject({ live: false });

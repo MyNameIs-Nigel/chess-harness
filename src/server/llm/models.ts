@@ -1,3 +1,5 @@
+import { anthropicHeaders } from "./anthropic";
+import type { ProviderConfig } from "./provider";
 import type { ModelInfo } from "../../shared/types";
 
 export const OFFLINE_MODEL_ID = "local/random-mover";
@@ -89,27 +91,77 @@ export function parseModels(data: { data?: WireModel[] }): ModelInfo[] {
   );
 }
 
-/** Live OpenRouter catalog (cached), falling back to the built-in list when offline. */
+/** Provider catalog, cached; configured model IDs also work without model discovery. */
 export function createModelCatalog(opts: {
   baseUrl: string;
+  provider?: ProviderConfig["provider"];
+  apiKey?: string;
+  models?: string[];
   ttlMs?: number;
   fetch?: typeof fetch;
 }) {
   const doFetch = opts.fetch ?? fetch;
+  const provider = opts.provider ?? "openrouter";
+  const baseUrl = opts.baseUrl.replace(/\/+$/, "");
+  const basicModel = (id: string, name = id): ModelInfo => ({
+    id,
+    name,
+    promptPrice: 0,
+    completionPrice: 0,
+    pricingKnown: false,
+    reasoning: provider !== "anthropic",
+  });
+  const configured = (opts.models ?? []).map((id) => basicModel(id));
+  const recommended = provider === "openrouter" ? RECOMMENDED_IDS : [];
+  const fallback = provider === "openrouter" ? RECOMMENDED : [];
+  const headers: Record<string, string> =
+    provider === "anthropic"
+      ? anthropicHeaders(opts.apiKey)
+      : opts.apiKey
+        ? { Authorization: `Bearer ${opts.apiKey}` }
+        : {};
+  async function discover(): Promise<ModelInfo[]> {
+    let next = `${baseUrl}/models`;
+    const models: ModelInfo[] = [];
+    do {
+      const res = await doFetch(next, { headers, signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        data?: (WireModel & { display_name?: string })[];
+        has_more?: boolean;
+        last_id?: string;
+      };
+      if (provider === "openrouter") return parseModels(data);
+      models.push(
+        ...(data.data ?? []).map((m) => basicModel(m.id, m.display_name ?? m.name ?? m.id)),
+      );
+      if (provider === "anthropic" && data.has_more) {
+        if (!data.last_id || !data.data?.length) throw new Error("invalid model pagination");
+        const page = `${baseUrl}/models?after_id=${encodeURIComponent(data.last_id)}`;
+        if (page === next) throw new Error("model pagination did not advance");
+        next = page;
+      } else break;
+    } while (true);
+    return models;
+  }
   let cache: { at: number; models: ModelInfo[] } | null = null;
   return async (): Promise<{ models: ModelInfo[]; recommended: string[]; live: boolean }> => {
+    if (configured.length)
+      return {
+        models: [offline, ...configured],
+        recommended: configured.map((m) => m.id),
+        live: true,
+      };
     if (!cache || Date.now() - cache.at > (opts.ttlMs ?? 3_600_000)) {
       try {
-        const res = await doFetch(`${opts.baseUrl}/models`, { signal: AbortSignal.timeout(8000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const models = parseModels((await res.json()) as { data?: WireModel[] });
-        if (!models.length) throw new Error("no tool-capable models");
+        const models = await discover();
+        if (!models.length) throw new Error("no models available");
         cache = { at: Date.now(), models };
       } catch (err) {
-        console.warn(`Model list unavailable (${(err as Error).message}); using built-in list`);
-        return { models: [offline, ...RECOMMENDED], recommended: RECOMMENDED_IDS, live: false };
+        console.warn(`${provider} model list unavailable (${(err as Error).message})`);
+        return { models: [offline, ...fallback], recommended, live: false };
       }
     }
-    return { models: [offline, ...cache.models], recommended: RECOMMENDED_IDS, live: true };
+    return { models: [offline, ...cache.models], recommended, live: true };
   };
 }

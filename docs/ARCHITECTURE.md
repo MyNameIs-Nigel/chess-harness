@@ -29,7 +29,7 @@ Losing to an LLM is rare. The fun is watching one think, scheme and trip up.
 | Engine                  | `stockfish` npm 19 (lite single-threaded WASM, GPL-3), spawned as a child process that speaks UCI | It loads in about 200ms and needs no native install. `STOCKFISH_PATH` swaps in a native binary using the same code. |
 | Board UI                | `react-chessboard` v5 (MIT)                                                                       | `chessground` gives the Lichess look but is GPL and not React.                                                      |
 | Server                  | Hono on Node, with Server-Sent Events                                                             | Tiny and typed, and `app.request()` makes routes testable without a socket.                                         |
-| LLM API                 | OpenRouter `chat/completions` with tools, called with plain `fetch`                               | One key reaches every model. Any OpenAI-compatible base URL works.                                                  |
+| LLM API                 | Provider adapters using plain `fetch` (OpenAI-compatible chat or Anthropic Messages)              | `LLM_PROVIDER` selects OpenRouter, Ollama, Anthropic, OpenAI, or a compatible endpoint.                             |
 | UI / tests              | Vite + React 19, Vitest                                                                           |                                                                                                                     |
 
 ## Layout
@@ -40,7 +40,7 @@ src/
   server/
     chess/     move parsing that tolerates LLM-style input
     engine/    UCI process wrapper, Stockfish analyzer and player
-    llm/       OpenRouter client, model catalog, offline random-mover client
+    llm/       provider config/adapters, shared HTTP retries, model catalog, offline random-mover
     agent/     prompt, toolset and the per-turn agent loop
     game/      GameSession (state machine + orchestration), in-memory store
     test/      fakes: scripted LLM, material-count analyzer
@@ -124,7 +124,7 @@ Hints for the human reuse the cached analysis and are counted on the scoreboard.
 
 | Method | Path                     | Purpose                                                                                        |
 | ------ | ------------------------ | ---------------------------------------------------------------------------------------------- |
-| GET    | `/api/models`            | OpenRouter models that support tools, cheapest first, cached 1h. Falls back to a curated list. |
+| GET    | `/api/models`            | Selected provider’s models, cached 1h, or `LLM_MODELS`. OpenRouter has curated fallback picks. |
 | POST   | `/api/games`             | `{ white, black }` player configs; returns a snapshot                                          |
 | GET    | `/api/games/:id`         | snapshot                                                                                       |
 | GET    | `/api/games/:id/stream`  | SSE: a snapshot on every change                                                                |
@@ -132,8 +132,8 @@ Hints for the human reuse the cached analysis and are counted on the scoreboard.
 
 ## Cheap models to try
 
-`/api/models` lists the live, priced, tool-capable OpenRouter models, cheapest
-first. These were tested live in October 2026, each playing 6–8 moves against
+With the default OpenRouter provider, `/api/models` lists live, priced, tool-capable
+models, cheapest first. These were tested live in October 2026, each playing 6–8 moves against
 Stockfish level 1:
 
 | Model                                      | $/M in/out   | Accuracy | Cost per move | Notes                                          |

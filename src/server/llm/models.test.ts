@@ -67,3 +67,72 @@ describe("createModelCatalog", () => {
     expect(res.recommended.every((id) => res.models.some((m) => m.id === id))).toBe(true);
   });
 });
+
+describe("provider model discovery", () => {
+  it("loads local Ollama model IDs without an API key or OpenRouter pricing metadata", async () => {
+    const mock = vi.fn(async () => Response.json({ data: [{ id: "local-bot:latest" }] }));
+    const res = await createModelCatalog({
+      provider: "ollama",
+      baseUrl: "http://localhost:11434/v1/",
+      fetch: mock as typeof fetch,
+    })();
+    const [url, init] = mock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://localhost:11434/v1/models");
+    expect(init.headers).not.toHaveProperty("Authorization");
+    expect(res.models[1]).toMatchObject({ id: "local-bot:latest", pricingKnown: false });
+    expect(res.live).toBe(true);
+    expect(res.recommended).toEqual([]);
+  });
+  it("authenticates Anthropic discovery and follows pagination", async () => {
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          data: [{ id: "claude-a", display_name: "Claude A" }],
+          has_more: true,
+          last_id: "claude-a",
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ data: [{ id: "claude-b", display_name: "Claude B" }], has_more: false }),
+      );
+    const catalog = createModelCatalog({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      apiKey: "key",
+      fetch: mock,
+    });
+    const res = await catalog();
+    await catalog();
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(mock.mock.calls[1]![0]).toBe("https://api.anthropic.com/v1/models?after_id=claude-a");
+    expect(mock.mock.calls[0]![1].headers).toMatchObject({ "x-api-key": "key" });
+    expect(res.models.slice(1).map((m) => m.name)).toEqual(["Claude A", "Claude B"]);
+    expect(res.models[1]!.reasoning).toBe(false);
+  });
+  it("uses explicitly configured IDs without requiring a model-list endpoint", async () => {
+    const mock = vi.fn();
+    const res = await createModelCatalog({
+      provider: "compatible",
+      baseUrl: "http://custom/v1",
+      models: ["private-bot"],
+      fetch: mock,
+    })();
+    expect(mock).not.toHaveBeenCalled();
+    expect(res.models.map((m) => m.id)).toEqual([OFFLINE_MODEL_ID, "private-bot"]);
+    expect(res.recommended).toEqual(["private-bot"]);
+  });
+  it.each(["ollama", "anthropic", "openai", "compatible"] as const)(
+    "never offers OpenRouter IDs when %s discovery fails",
+    async (provider) => {
+      const mock = vi.fn(async () => new Response("down", { status: 503 }));
+      const res = await createModelCatalog({
+        provider,
+        baseUrl: "https://x.test",
+        fetch: mock as typeof fetch,
+      })();
+      expect(res.models.map((m) => m.id)).toEqual([OFFLINE_MODEL_ID]);
+      expect(res.live).toBe(false);
+    },
+  );
+});
