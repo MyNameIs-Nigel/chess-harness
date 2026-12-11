@@ -34,12 +34,15 @@ export class OpenAICompatibleClient extends HttpLlmClient {
     const provider = this.opts.provider ?? "openrouter";
     if (!this.opts.apiKey && provider !== "ollama" && provider !== "compatible")
       throw new LlmError(`${this.opts.apiKeyEnv ?? "OPENROUTER_API_KEY"} is not set on the server`);
-    const maxTokens = this.opts.maxTokens ?? (provider === "openrouter" ? undefined : 4096);
+    const maxTokens =
+      req.maxTokens ?? this.opts.maxTokens ?? (provider === "openrouter" ? undefined : 4096);
     const body = {
       model: req.model,
       messages: req.messages,
-      tools: req.tools.map((t) => ({ type: "function", function: t })),
-      tool_choice: "auto",
+      ...(req.tools.length && {
+        tools: req.tools.map((t) => ({ type: "function", function: t })),
+        tool_choice: "auto",
+      }),
       ...(maxTokens !== undefined &&
         (provider === "openai" ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens })),
       ...(provider === "openrouter" && { usage: { include: true } }),

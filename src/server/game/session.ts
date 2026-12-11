@@ -2,6 +2,7 @@ import { Chess, type Move } from "chess.js";
 import { analyzeMove } from "../../shared/analysis";
 import {
   opposite,
+  colorName,
   type Action,
   type ActionResponse,
   type AiTurn,
@@ -17,6 +18,7 @@ import {
   type SideStats,
   type StockfishPlayer,
 } from "../../shared/types";
+import { PERSONAS } from "../../shared/personas";
 import { playLlmTurn } from "../agent/agent";
 import type { TurnDecision } from "../agent/tools";
 import { playMove } from "../chess/moves";
@@ -98,6 +100,8 @@ export class GameSession {
   private drawOffer: Color | null = null;
   private error: string | null = null;
   private version = 0;
+  private readonly conversationAbort = new AbortController();
+  private conversation: Promise<void> = Promise.resolve();
 
   constructor(id: string, configs: Record<Color, PlayerConfig>, deps: SessionDeps) {
     this.id = id;
@@ -120,6 +124,7 @@ export class GameSession {
 
   dispose() {
     this.abort.abort();
+    this.conversationAbort.abort();
     this.listeners.clear();
     this.stopEngines();
   }
@@ -148,7 +153,7 @@ export class GameSession {
 
   /** Apply an action from the human seat. Throws ActionError when it is not allowed. */
   async act(action: Action): Promise<ActionResponse> {
-    if (this.result) throw new ActionError("The game is over");
+    if (this.result && action.type !== "chat") throw new ActionError("The game is over");
     if (action.type === "retry") {
       if (!this.error) throw new ActionError("Nothing to retry");
       this.error = null;
@@ -187,7 +192,8 @@ export class GameSession {
       case "chat": {
         const text = action.text.trim().slice(0, 500);
         if (!text) throw new ActionError("Message is empty");
-        this.say(me, text);
+        this.say(me, text, false);
+        this.reply(them, this.result);
         this.emit();
         break;
       }
@@ -224,10 +230,10 @@ export class GameSession {
     for (const fn of this.listeners) fn(snap);
   }
 
-  private say(color: Color, text: string) {
+  private say(color: Color, text: string, notifyTurn = true) {
     this.chat.push({ color, text, ply: this.moves.length });
     const listener = opposite(color);
-    if (this.players[listener].config.kind === "llm") this.inbox[listener].push(text);
+    if (notifyTurn && this.players[listener].config.kind === "llm") this.inbox[listener].push(text);
   }
 
   private finish(result: GameResult) {
@@ -236,7 +242,71 @@ export class GameSession {
     this.drawOffer = null;
     this.abort.abort();
     this.stopEngines();
+    const humans = (["w", "b"] as const).filter(
+      (color) => this.players[color].config.kind === "human",
+    );
+    if (humans.length === 1) this.reply(opposite(humans[0]!), result);
     this.emit();
+  }
+
+  private reply(color: Color, result: GameResult | null) {
+    const config = this.players[color].config;
+    if (
+      config.kind !== "llm" ||
+      config.persona === "silent" ||
+      config.model === "local/random-mover"
+    )
+      return;
+    const signal = this.conversationAbort.signal;
+    const lastMove = this.moves.at(-1)?.san ?? "none";
+    const transcript = this.chat.slice(-12).map((msg) => ({
+      role: msg.color === color ? ("assistant" as const) : ("user" as const),
+      content: msg.text,
+    }));
+    const position = result
+      ? `The game ended by ${result.reason}. ${result.winner === null ? "You drew." : result.winner === color ? "You won." : "You lost."}`
+      : `The game is in progress. The last move was ${lastMove}.`;
+    // Keep replies in submission order.
+    this.conversation = this.conversation.then(async () => {
+      if (signal.aborted) return;
+      try {
+        const response = await this.deps.llm.complete({
+          model: config.model,
+          tools: [],
+          signal,
+          maxTokens: 256,
+          messages: [
+            {
+              role: "system",
+              content: `You are ${colorName(color)} in a chess game. ${PERSONAS[config.persona].style}
+${position} This is table talk. Reply to your opponent in under 40 words. You cannot change the board or the result.`,
+            },
+            ...transcript,
+            { role: "user", content: "Respond to the conversation and the current game outcome." },
+          ],
+        });
+        if (signal.aborted) return;
+        this.stats[color].costUsd += response.costUsd;
+        this.stats[color].tokens += response.tokens;
+        if (response.content) this.say(color, response.content.slice(0, 500), false);
+        else this.recordChatError(color, "The model returned an empty table-talk reply.");
+        this.emit();
+      } catch (error) {
+        if (signal.aborted) return;
+        this.recordChatError(color, (error as Error).message);
+        this.emit();
+      }
+    });
+  }
+
+  private recordChatError(color: Color, text: string) {
+    this.mind.push({
+      color,
+      ply: this.moves.length,
+      done: true,
+      entries: [{ kind: "error", text: `Table talk: ${text}` }],
+    });
+    if (this.mind.length > MIND_HISTORY) this.mind.shift();
   }
 
   private stopEngines() {

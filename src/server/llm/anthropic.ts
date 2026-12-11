@@ -52,7 +52,7 @@ export class AnthropicClient extends HttpLlmClient {
         model: req.model,
         system: system.join("\n\n"),
         messages,
-        max_tokens: this.opts.maxTokens ?? 4096,
+        max_tokens: req.maxTokens ?? this.opts.maxTokens ?? 4096,
         tools: req.tools.map((t) => ({
           name: t.name,
           description: t.description,

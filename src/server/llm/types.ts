@@ -29,6 +29,7 @@ export interface CompletionRequest {
   model: string;
   messages: LlmMessage[];
   tools: ToolSpec[];
+  maxTokens?: number;
   reasoning?: ReasoningEffort;
   signal?: AbortSignal;
 }

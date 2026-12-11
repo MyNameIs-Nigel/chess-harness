@@ -17,7 +17,7 @@ export function ChatPanel({
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
   }, [game.chat.length]);
 
-  const canChat = me !== null && game.status === "playing";
+  const canChat = me !== null;
   return (
     <div className="panel chat-panel">
       <h3>💬 Table talk</h3>
@@ -45,7 +45,7 @@ export function ChatPanel({
           <input
             value={text}
             maxLength={500}
-            placeholder="The AI reads this on its next turn…"
+            placeholder="Message your opponent…"
             onChange={(e) => setText(e.target.value)}
           />
           <button className="button" type="submit">

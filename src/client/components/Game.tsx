@@ -74,7 +74,7 @@ export function Game({ id }: { id: string }) {
   const [hint, setHint] = useState<(Hint & { ply: number }) | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [summaryOpen, setSummaryOpen] = useState(true);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [confirmResign, setConfirmResign] = useState(false);
   const [spy, toggleSpy] = useStoredFlag("chess-harness:spy", true);
   const plies = game?.moves.length ?? 0;
