@@ -15,24 +15,23 @@ export interface EnginePlayer {
 
 /** Full-strength fixed-depth evaluation, from White's point of view. */
 export class StockfishAnalyzer implements Analyzer {
-  private engine: Promise<UciEngine>;
+  private engine: Promise<UciEngine> | undefined;
   private readonly enginePath: string | undefined;
   private readonly depth: number;
 
   constructor(enginePath?: string, depth = 14) {
     this.enginePath = enginePath;
-    this.engine = UciEngine.start(enginePath);
     this.depth = depth;
   }
 
   async evaluate(fen: string): Promise<PositionEval> {
-    const engine = this.engine;
+    const engine = (this.engine ??= UciEngine.start(this.enginePath));
     let res;
     try {
       res = await (await engine).search(fen, { depth: this.depth });
     } catch (err) {
       // The engine process dies on positions it rejects; start a fresh one for later requests.
-      if (this.engine === engine) this.engine = UciEngine.start(this.enginePath);
+      if (this.engine === engine) this.engine = undefined;
       throw err;
     }
     const whiteToMove = new Chess(fen).turn() === "w";
@@ -50,7 +49,7 @@ export class StockfishAnalyzer implements Analyzer {
   }
 
   async quit() {
-    (await this.engine).quit();
+    (await this.engine)?.quit();
   }
 }
 

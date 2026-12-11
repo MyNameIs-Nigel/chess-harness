@@ -28,7 +28,7 @@ export function ChatPanel({
         )}
         {game.chat.map((m, i) => (
           <div key={i} className={`msg ${m.color === me ? "mine" : ""}`}>
-            <span className="msg-who">{game.players[m.color].label}</span>
+            <span className="msg-who">{m.speaker ?? game.players[m.color].label}</span>
             <span className="msg-text">{m.text}</span>
           </div>
         ))}

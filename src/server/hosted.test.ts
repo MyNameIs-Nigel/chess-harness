@@ -134,7 +134,9 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
     const over = await resumed(`${path}/actions`, { type: "resign" });
     expect((await over.json()).snapshot.chat.at(-1)?.text).toBe("Good game.");
     await resumed(`${path}/actions`, { type: "chat", text: "Well played" });
-    expect((await (await resumed(path)).json()).chat).toHaveLength(3);
+    const transcript = (await (await resumed(path)).json()).chat;
+    expect(transcript).toHaveLength(3);
+    expect(transcript.at(-1)).toMatchObject({ speaker: "spare:free", text: "Good game." });
     const share = await (await viewer(path)).json();
     expect(share).toMatchObject({ canPlay: false, chat: [], mind: [], status: "over" });
   });

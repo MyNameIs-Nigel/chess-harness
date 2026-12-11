@@ -265,7 +265,12 @@ export class GameSession {
   }
 
   private say(color: Color, text: string, notifyTurn = true) {
-    this.chat.push({ color, text, ply: this.moves.length });
+    this.chat.push({
+      color,
+      text,
+      ply: this.moves.length,
+      ...(this.deps.manualTurns && { speaker: this.players[color].label }),
+    });
     const listener = opposite(color);
     if (notifyTurn && this.players[listener].config.kind === "llm") this.inbox[listener].push(text);
   }

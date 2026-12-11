@@ -74,6 +74,8 @@ export abstract class HttpLlmClient implements LlmClient {
       if (timeout.aborted) throw new LlmError(`${req.model}: no reply after ${timeoutMs / 1000}s`);
       throw new LlmError(`Network error: ${(err as Error).message}`, true);
     }
+    const diagnostic = (detail: string) =>
+      (this.opts.apiKey ? detail.replaceAll(this.opts.apiKey, "[redacted]") : detail).slice(0, 500);
     let data: {
       error?: { message?: string; code?: number };
       choices?: { error?: { message?: string } }[];
@@ -83,7 +85,7 @@ export abstract class HttpLlmClient implements LlmClient {
       if (!data || typeof data !== "object") throw new Error("Invalid response");
     } catch {
       throw new LlmError(
-        `HTTP ${res.status}: ${text.slice(0, 200)}`,
+        `HTTP ${res.status}: ${diagnostic(text)}`,
         res.status === 429 || res.status >= 500,
       );
     }
@@ -91,7 +93,7 @@ export abstract class HttpLlmClient implements LlmClient {
     if (!res.ok || errorMessage) {
       const status = res.ok ? (data.error?.code ?? 502) : res.status;
       throw new LlmError(
-        `${req.model}: ${errorMessage ?? `HTTP ${status}`}`,
+        `${req.model}: ${errorMessage ? `${diagnostic(errorMessage)} (HTTP ${status})` : `HTTP ${status}`}`,
         status === 429 || status >= 500,
       );
     }

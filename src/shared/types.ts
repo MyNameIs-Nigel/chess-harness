@@ -53,6 +53,8 @@ export interface MoveRecord {
 }
 
 export interface ChatMessage {
+  /** Label at the time of the message, retained when a model is replaced. */
+  speaker?: string;
   color: Color;
   text: string;
   ply: number;
