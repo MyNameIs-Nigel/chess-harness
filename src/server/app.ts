@@ -2,10 +2,10 @@ import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { PERSONAS } from "../shared/personas";
-import type { GameSnapshot, Health, ModelInfo, PersonaId } from "../shared/types";
-import { ActionError } from "./game/session";
-import type { GameStore } from "./game/store";
+import { PERSONAS } from "../shared/personas.js";
+import type { GameSnapshot, Health, ModelInfo, PersonaId } from "../shared/types.js";
+import { ActionError } from "./game/session.js";
+import type { GameStore } from "./game/store.js";
 
 const PlayerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("human"), name: z.string().max(40).optional() }),
@@ -19,9 +19,9 @@ const PlayerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stockfish"), skill: z.number().int().min(0).max(20) }),
 ]);
 
-const NewGameSchema = z.object({ white: PlayerSchema, black: PlayerSchema });
+export const NewGameSchema = z.object({ white: PlayerSchema, black: PlayerSchema });
 
-const ActionSchema = z.discriminatedUnion("type", [
+export const ActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("move"), move: z.string().min(1).max(20) }),
   z.object({ type: z.literal("chat"), text: z.string().min(1).max(500) }),
   ...(["resign", "offer_draw", "accept_draw", "decline_draw", "hint", "retry"] as const).map(

@@ -1,5 +1,5 @@
-import { HttpLlmClient, type HttpOptions } from "./http";
-import { LlmError, type CompletionRequest, type CompletionResult } from "./types";
+import { HttpLlmClient, type HttpOptions } from "./http.js";
+import { LlmError, type CompletionRequest, type CompletionResult } from "./types.js";
 
 export const anthropicHeaders = (apiKey?: string): Record<string, string> => ({
   ...(apiKey && { "x-api-key": apiKey }),

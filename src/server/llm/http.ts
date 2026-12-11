@@ -1,4 +1,9 @@
-import { LlmError, type CompletionRequest, type CompletionResult, type LlmClient } from "./types";
+import {
+  LlmError,
+  type CompletionRequest,
+  type CompletionResult,
+  type LlmClient,
+} from "./types.js";
 
 export interface HttpOptions {
   apiKey: string | undefined;

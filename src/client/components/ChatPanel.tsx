@@ -8,9 +8,10 @@ export function ChatPanel({
 }: {
   game: GameSnapshot;
   me: Color | null;
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<boolean>;
 }) {
   const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -35,11 +36,16 @@ export function ChatPanel({
       {canChat && (
         <form
           className="chat-form"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            if (!text.trim()) return;
-            onSend(text);
-            setText("");
+            if (!text.trim() || sending) return;
+            const message = text;
+            setSending(true);
+            try {
+              if (await onSend(message)) setText((draft) => (draft === message ? "" : draft));
+            } finally {
+              setSending(false);
+            }
           }}
         >
           <input
@@ -48,8 +54,8 @@ export function ChatPanel({
             placeholder="Message your opponent…"
             onChange={(e) => setText(e.target.value)}
           />
-          <button className="button" type="submit">
-            Send
+          <button className="button" type="submit" disabled={sending}>
+            {sending ? "Sending…" : "Send"}
           </button>
         </form>
       )}

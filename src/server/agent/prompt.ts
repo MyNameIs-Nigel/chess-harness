@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
-import { PERSONAS } from "../../shared/personas";
-import { colorName, opposite, type Color, type PersonaId } from "../../shared/types";
+import { PERSONAS } from "../../shared/personas.js";
+import { colorName, opposite, type Color, type PersonaId } from "../../shared/types.js";
 
 export interface TurnContext {
   fen: string;

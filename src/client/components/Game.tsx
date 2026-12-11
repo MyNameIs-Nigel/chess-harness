@@ -1,5 +1,5 @@
 import { Chess, DEFAULT_POSITION } from "chess.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Arrow } from "react-chessboard";
 import {
   opposite,
@@ -8,6 +8,7 @@ import {
   type GameSnapshot,
   type Hint,
   type MoveRecord,
+  type ModelInfo,
 } from "../../shared/types";
 import { api, useGame } from "../api";
 import { BADGES, captures } from "../format";
@@ -68,10 +69,16 @@ function Verdict({ game, move }: { game: GameSnapshot; move: MoveRecord | undefi
 }
 
 export function Game({ id }: { id: string }) {
-  const { game, missing, setGame } = useGame(id);
+  const { game, missing, disconnected, setGame } = useGame(id);
   const [viewPly, setViewPly] = useState<number | null>(null);
   const [flipped, setFlipped] = useState(false);
   const [hint, setHint] = useState<(Hint & { ply: number }) | null>(null);
+  const [queued, setQueued] = useState<{ uci: string; ply: number } | null>(null);
+  const [advancing, setAdvancing] = useState(false);
+  const [alternatives, setAlternatives] = useState<ModelInfo[] | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const [advanceError, setAdvanceError] = useState("");
+  const sentPremove = useRef<typeof queued>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -101,26 +108,87 @@ export function Game({ id }: { id: string }) {
     return () => removeEventListener("keydown", onKey);
   }, [viewPly, plies]);
 
+  const owner = game?.canPlay;
+  const version = game?.version;
+  const shouldAdvance = !!(
+    owner &&
+    game?.status === "playing" &&
+    !game.error &&
+    game.players[game.turn].config.kind !== "human"
+  );
+  useEffect(() => {
+    if (!shouldAdvance || version === undefined || advanceError || alternatives) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      setAdvancing(true);
+      try {
+        const res = await api.act(id, { type: "advance", version });
+        if (active) setGame(res.snapshot);
+      } catch (err) {
+        if (active) setAdvanceError((err as Error).message);
+      } finally {
+        if (active) setAdvancing(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      setAdvancing(false);
+    };
+  }, [id, version, shouldAdvance, advanceError, alternatives]);
+
+  useEffect(() => {
+    if (!queued || !game) return;
+    if (game.status === "over" || game.canPlay === false || viewPly !== null) {
+      setQueued(null);
+      return;
+    }
+    if (game.moves.length <= queued.ply || game.thinking || sentPremove.current === queued) return;
+    const human = (["w", "b"] as const).find((side) => game.players[side].config.kind === "human");
+    sentPremove.current = queued;
+    setQueued(null);
+    if (game.turn !== human || game.moves.length !== queued.ply + 1) return;
+    try {
+      new Chess(game.fen).move(queued.uci);
+    } catch {
+      setNotice("Premove cancelled because the move is no longer legal.");
+      return;
+    }
+    setHint(null);
+    void api.act(id, { type: "move", move: queued.uci }).then(
+      (res) => setGame(res.snapshot),
+      (err: Error) => setNotice(err.message),
+    );
+  }, [game, id, queued, viewPly]);
+
   if (missing) {
     return (
       <div className="center">
-        <p>This game no longer exists. The server may have restarted.</p>
+        <p>Game not found.</p>
         <a className="button primary" href="#/">
           New game
         </a>
       </div>
     );
   }
-  if (!game) return <div className="center muted">Loading game…</div>;
+  if (!game)
+    return (
+      <div className="center muted">
+        {disconnected ? "Reconnecting to the game…" : "Loading game…"}
+      </div>
+    );
 
   const humans = (["w", "b"] as const).filter((c) => game.players[c].config.kind === "human");
-  const me: Color | null = humans.length === 2 ? game.turn : (humans[0] ?? null);
+  const me: Color | null =
+    game.canPlay === false ? null : humans.length === 2 ? game.turn : (humans[0] ?? null);
   const home: Color = humans.length === 1 ? humans[0]! : "w";
   const bottom = flipped ? opposite(home) : home;
   const live = viewPly === null || viewPly >= plies;
   const shownPly = live ? plies : viewPly;
   const playing = game.status === "playing";
   const myTurn = playing && me !== null && game.turn === me && !game.thinking;
+  const canPremove =
+    live && playing && humans.length === 1 && me !== null && game.turn !== me && !pending;
   const shownMove = shownPly > 0 ? game.moves[shownPly - 1] : undefined;
   const fen = live ? (pending ?? game.fen) : (shownMove?.fen ?? DEFAULT_POSITION);
   const taken = captures(fen);
@@ -128,6 +196,7 @@ export function Game({ id }: { id: string }) {
   const arrows: Arrow[] = [];
   if (live && hint?.ply === plies)
     arrows.push({ ...squares(hint.uci), color: "rgba(60, 140, 255, 0.85)" });
+  if (live && queued) arrows.push({ ...squares(queued.uci), color: "rgba(226, 100, 95, 0.85)" });
   const bestBefore = shownMove && game.evals[shownPly - 1]?.bestUci;
   if (
     !live &&
@@ -151,6 +220,11 @@ export function Game({ id }: { id: string }) {
   }
 
   function move(uci: string) {
+    if (canPremove) {
+      setQueued({ uci, ply: plies });
+      return;
+    }
+    setQueued(null);
     const chess = new Chess(game!.fen);
     try {
       chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
@@ -181,7 +255,7 @@ export function Game({ id }: { id: string }) {
       info={game.players[c]}
       stats={game.stats[c]}
       toMove={playing && game.turn === c}
-      thinking={game.thinking === c}
+      thinking={game.thinking === c || (advancing && game.turn === c)}
       captured={taken[c]}
       bubble={lastSaid(c)}
     />
@@ -200,7 +274,16 @@ export function Game({ id }: { id: string }) {
           <Board
             fen={fen}
             orientation={bottom === "w" ? "white" : "black"}
-            interactive={live && myTurn && !pending}
+            interactive={live && ((myTurn && !pending) || canPremove)}
+            premoveColor={canPremove ? me : null}
+            moveBadge={
+              shownMove?.analysis && !pending
+                ? {
+                    square: shownMove.uci.slice(2, 4),
+                    category: shownMove.analysis.class,
+                  }
+                : undefined
+            }
             lastMove={
               shownMove ? { from: shownMove.uci.slice(0, 2), to: shownMove.uci.slice(2, 4) } : null
             }
@@ -242,6 +325,24 @@ export function Game({ id }: { id: string }) {
               </button>
             </>
           )}
+          {game.canPlay !== undefined && (
+            <button
+              className="button ghost"
+              onClick={() =>
+                void navigator.clipboard.writeText(location.href).then(
+                  () => setNotice("Game link copied."),
+                  () => setNotice("Copy the game URL from your address bar."),
+                )
+              }
+            >
+              Share game
+            </button>
+          )}
+          {queued && (
+            <button className="button" onClick={() => setQueued(null)}>
+              Cancel premove
+            </button>
+          )}
           {!playing && (
             <button className="button primary" onClick={() => setSummaryOpen(true)}>
               📊 Results
@@ -257,10 +358,92 @@ export function Game({ id }: { id: string }) {
         {hint && hint.ply === plies && live && (
           <div className="banner info">💡 Stockfish suggests {hint.san}</div>
         )}
+        {disconnected && (
+          <div className="banner" role="status">
+            Reconnecting…
+          </div>
+        )}
+        {advanceError && (
+          <div className="banner error">
+            {advanceError}{" "}
+            <button className="button tiny" onClick={() => setAdvanceError("")}>
+              Retry
+            </button>
+          </div>
+        )}
+        {game.canPlay &&
+          playing &&
+          game.players[game.turn].config.kind === "llm" &&
+          (game.error || advanceError || alternatives) && (
+            <div className="banner">
+              {alternatives ? (
+                <>
+                  <label>
+                    Replacement model{" "}
+                    <select
+                      aria-label="Replacement model"
+                      disabled={switching}
+                      defaultValue=""
+                      onChange={async (event) => {
+                        const model = event.target.value;
+                        if (!model) return;
+                        setSwitching(true);
+                        try {
+                          const res = await api.act(id, {
+                            type: "switch_model",
+                            color: game.turn,
+                            model,
+                          });
+                          setGame(res.snapshot);
+                          setAdvanceError("");
+                          setAlternatives(null);
+                        } catch (err) {
+                          setNotice((err as Error).message);
+                        } finally {
+                          setSwitching(false);
+                        }
+                      }}
+                    >
+                      <option value="">Select model</option>
+                      {alternatives.map((model) => (
+                        <option value={model.id} key={model.id}>
+                          {model.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className="button tiny"
+                    disabled={switching}
+                    onClick={() => setAlternatives(null)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="button"
+                  onClick={async () => {
+                    try {
+                      setAlternatives((await api.models()).models);
+                    } catch (err) {
+                      setNotice((err as Error).message);
+                    }
+                  }}
+                >
+                  Switch model
+                </button>
+              )}
+            </div>
+          )}
         {game.error && (
           <div className="banner error">
             ⚠ {game.error}
-            <button className="button tiny" onClick={() => act({ type: "retry" })}>
+            <button
+              className="button tiny"
+              disabled={game.canPlay === false}
+              onClick={() => act({ type: "retry" })}
+            >
               Retry
             </button>
           </div>
@@ -298,15 +481,27 @@ export function Game({ id }: { id: string }) {
           viewPly={live ? null : shownPly}
           onSelect={(p) => setViewPly(p === null || p >= plies ? null : p)}
         />
-        <ChatPanel game={game} me={me} onSend={(text) => act({ type: "chat", text })} />
+        {game.canPlay !== false && (
+          <ChatPanel
+            game={game}
+            me={me}
+            onSend={async (text) => !!(await act({ type: "chat", text }))}
+          />
+        )}
       </div>
 
-      <div className="mind-col">
-        <MindPanel game={game} spy={spy} onToggleSpy={toggleSpy} />
-      </div>
+      {game.canPlay !== false && (
+        <div className="mind-col">
+          <MindPanel game={game} spy={spy} onToggleSpy={toggleSpy} />
+        </div>
+      )}
 
       {!playing && summaryOpen && (
-        <Summary game={game} onClose={() => setSummaryOpen(false)} onRematch={rematch} />
+        <Summary
+          game={game}
+          onClose={() => setSummaryOpen(false)}
+          onRematch={game.canPlay === false ? undefined : rematch}
+        />
       )}
       {notice && <div className="toast">{notice}</div>}
     </div>

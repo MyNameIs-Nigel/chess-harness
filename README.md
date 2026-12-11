@@ -1,5 +1,7 @@
 # chess-harness
 
+[Deploy to Vercel](docs/DEPLOYMENT.md) · [Architecture](docs/ARCHITECTURE.md)
+
 Play chess against LLMs, or watch them play each other, in the browser. Stockfish
 referees every move.
 

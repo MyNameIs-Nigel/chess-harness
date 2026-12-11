@@ -1,5 +1,5 @@
 import { Chess, type Move } from "chess.js";
-import { analyzeMove } from "../../shared/analysis";
+import { analyzeMove } from "../../shared/analysis.js";
 import {
   opposite,
   colorName,
@@ -17,13 +17,13 @@ import {
   type PositionEval,
   type SideStats,
   type StockfishPlayer,
-} from "../../shared/types";
-import { PERSONAS } from "../../shared/personas";
-import { playLlmTurn } from "../agent/agent";
-import type { TurnDecision } from "../agent/tools";
-import { playMove } from "../chess/moves";
-import type { Analyzer, EnginePlayer } from "../engine/stockfish";
-import type { LlmClient } from "../llm/types";
+} from "../../shared/types.js";
+import { PERSONAS } from "../../shared/personas.js";
+import { playLlmTurn } from "../agent/agent.js";
+import type { TurnDecision } from "../agent/tools.js";
+import { playMove } from "../chess/moves.js";
+import type { Analyzer, EnginePlayer } from "../engine/stockfish.js";
+import type { LlmClient } from "../llm/types.js";
 
 export interface SessionDeps {
   llm: LlmClient;
@@ -32,6 +32,7 @@ export interface SessionDeps {
   /** The game is drawn after this many plies. */
   maxPlies?: number;
   maxCallsPerTurn?: number;
+  manualTurns?: boolean;
 }
 
 /** A rejected human action; maps to HTTP 400. */
@@ -79,7 +80,7 @@ function describeForPrompt(cfg: PlayerConfig): string {
  */
 export class GameSession {
   readonly id: string;
-  readonly createdAt = Date.now();
+  readonly createdAt: number;
   private readonly players: Record<Color, PlayerInfo>;
   private readonly deps: SessionDeps;
   private readonly chess = new Chess();
@@ -103,13 +104,46 @@ export class GameSession {
   private readonly conversationAbort = new AbortController();
   private conversation: Promise<void> = Promise.resolve();
 
-  constructor(id: string, configs: Record<Color, PlayerConfig>, deps: SessionDeps) {
+  constructor(
+    id: string,
+    configs: Record<Color, PlayerConfig>,
+    deps: SessionDeps,
+    previous?: GameSnapshot,
+  ) {
     this.id = id;
+    this.createdAt = previous?.createdAt ?? Date.now();
     this.deps = deps;
     this.players = {
       w: { config: configs.w, label: playerLabel(configs.w) },
       b: { config: configs.b, label: playerLabel(configs.b) },
     };
+    if (previous) {
+      for (const move of previous.moves) this.chess.move(move.uci);
+      this.moves.push(...structuredClone(previous.moves));
+      this.evals.splice(0, 1, ...previous.evals);
+      this.notes = { ...previous.notes };
+      this.chat.push(...previous.chat);
+      this.mind.push(...previous.mind);
+      this.stats = structuredClone(previous.stats);
+      this.result = previous.result;
+      this.drawOffer = previous.drawOffer;
+      this.error = previous.error;
+      this.version = previous.version;
+    }
+  }
+
+  async advance() {
+    const color = this.chess.turn();
+    const config = this.players[color].config;
+    if (this.result || this.error || this.thinking || config.kind === "human") return;
+    this.thinking = color;
+    this.emit();
+    await this.runAiTurn(color, config);
+  }
+
+  async settled() {
+    await Promise.all([...this.evalPromises, this.conversation]);
+    return this.snapshot();
   }
 
   start() {
@@ -202,7 +236,7 @@ export class GameSession {
           throw new ActionError("Hints are only available on your turn");
         if (!this.deps.analyzer) throw new ActionError("Stockfish analysis is disabled");
         const ply = this.moves.length;
-        const evaluation = await this.evalPromises[ply];
+        const evaluation = this.evals[ply] ?? (await this.evalPromises[ply]);
         if (!evaluation?.bestUci || !evaluation.bestSan || ply !== this.moves.length) {
           throw new ActionError("No hint available");
         }
@@ -387,13 +421,7 @@ ${position} This is table talk. Reply to your opponent in under 40 words. You ca
   }
 
   private scheduleTurn() {
-    if (this.result || this.thinking || this.error) return;
-    const color = this.chess.turn();
-    const config = this.players[color].config;
-    if (config.kind === "human") return;
-    this.thinking = color;
-    this.emit();
-    void this.runAiTurn(color, config);
+    if (!this.deps.manualTurns) void this.advance();
   }
 
   private async runAiTurn(color: Color, config: LlmPlayer | StockfishPlayer) {
@@ -414,8 +442,10 @@ ${position} This is table talk. Reply to your opponent in under 40 words. You ca
       this.thinking = null;
       this.error = `${this.players[color].label}: ${(err as Error).message}`;
       const turn = this.mind.at(-1);
-      if (turn?.color === color && !turn.done)
+      if (turn?.color === color && !turn.done) {
         turn.entries.push({ kind: "error", text: (err as Error).message });
+        turn.done = true;
+      }
       this.emit();
     }
   }
@@ -476,7 +506,7 @@ ${position} This is table talk. Reply to your opponent in under 40 words. You ca
   ): Promise<AiOutcome> {
     const fen = this.chess.fen();
     if (offerSeen) {
-      const e = await this.evalPromises[this.moves.length];
+      const e = this.evals[this.moves.length] ?? (await this.evalPromises[this.moves.length]);
       if (e && (color === "w" ? e.whiteWin : 100 - e.whiteWin) < 30) {
         return { decision: { type: "accept_draw" }, fallback: false };
       }

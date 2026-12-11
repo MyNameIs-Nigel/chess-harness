@@ -1,5 +1,5 @@
 import { Chess } from "chess.js";
-import type { CompletionRequest, CompletionResult, LlmClient } from "./types";
+import type { CompletionRequest, CompletionResult, LlmClient } from "./types.js";
 
 const QUIPS = [
   "Calculated. Probably.",

@@ -8,6 +8,7 @@ import type {
   PlayerConfig,
   ReasoningEffort,
 } from "../../shared/types";
+import { auth } from "../auth";
 import { api } from "../api";
 import { estimateGameCost, formatUsd } from "../format";
 
@@ -58,7 +59,7 @@ function toConfig(seat: Seat): PlayerConfig {
     case "llm":
       return {
         kind: "llm",
-        model: seat.customModel.trim() || seat.model,
+        model: (!auth && seat.customModel.trim()) || seat.model,
         persona: seat.persona,
         showLegalMoves: seat.showLegalMoves,
         ...(seat.reasoning && { reasoning: seat.reasoning }),
@@ -81,6 +82,7 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
     live: boolean;
   } | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
+  const [listed, setListed] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -127,7 +129,7 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
     setStarting(true);
     setError(null);
     try {
-      const game = await api.createGame(toConfig(seats.w), toConfig(seats.b));
+      const game = await api.createGame(toConfig(seats.w), toConfig(seats.b), listed);
       onStart(game.id);
     } catch (e) {
       setError((e as Error).message);
@@ -145,14 +147,12 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
       </p>
       {health && !health.llm && usesLlm && (
         <div className="banner warn">
-          The server is missing the API key for {health.provider}, so only the offline Random mover
-          will work. Add the provider’s key to <code>.env</code> and restart.
+          Remote models are unavailable. You can still play an offline opponent.
         </div>
       )}
       {catalog && !catalog.live && (
         <div className="banner">
-          Couldn’t load the provider’s model list. Select an available model or enter a model ID
-          below.
+          Some model catalogs are unavailable. Select an available opponent.
         </div>
       )}
       <div className="seats">
@@ -166,11 +166,34 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
           />
         ))}
       </div>
+      {auth && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={listed}
+            onChange={(event) => setListed(event.target.checked)}
+          />
+          List this game in the public lobby
+        </label>
+      )}
       <div className="setup-actions">
         <button className="button ghost" onClick={() => setSeats((s) => ({ w: s.b, b: s.w }))}>
           ⇄ Swap colours
         </button>
-        <button className="button primary big" disabled={starting} onClick={start}>
+        <button
+          className="button primary big"
+          disabled={
+            starting ||
+            (!!auth &&
+              usesLlm &&
+              (!catalog ||
+                [seats.w, seats.b].some(
+                  (seat) =>
+                    seat.kind === "llm" && !catalog.models.some((model) => model.id === seat.model),
+                )))
+          }
+          onClick={start}
+        >
           {starting ? "Setting up the board…" : "Start game"}
         </button>
       </div>
@@ -250,14 +273,16 @@ function SeatCard({
               </optgroup>
             </select>
           </label>
-          <label>
-            …or a model ID from your configured provider
-            <input
-              placeholder="Model ID"
-              value={seat.customModel}
-              onChange={(e) => onChange({ customModel: e.target.value })}
-            />
-          </label>
+          {!auth && (
+            <label>
+              …or a model ID from your configured provider
+              <input
+                placeholder="Model ID"
+                value={seat.customModel}
+                onChange={(e) => onChange({ customModel: e.target.value })}
+              />
+            </label>
+          )}
           <div className="row">
             <label>
               Personality

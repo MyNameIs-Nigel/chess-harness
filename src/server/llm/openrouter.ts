@@ -1,14 +1,16 @@
-import { HttpLlmClient, type HttpOptions } from "./http";
+import { HttpLlmClient, type HttpOptions } from "./http.js";
 import {
   LlmError,
   type CompletionRequest,
   type CompletionResult,
   type WireToolCall,
-} from "./types";
+} from "./types.js";
 
 export interface OpenRouterOptions extends HttpOptions {
   provider?: "openrouter" | "openai" | "ollama" | "compatible";
   apiKeyEnv?: string;
+  priceLimit?: { prompt: number; completion: number; request: number };
+  requireUsage?: boolean;
 }
 
 interface WireResponse {
@@ -46,6 +48,13 @@ export class OpenAICompatibleClient extends HttpLlmClient {
       ...(maxTokens !== undefined &&
         (provider === "openai" ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens })),
       ...(provider === "openrouter" && { usage: { include: true } }),
+      ...(this.opts.priceLimit && {
+        provider: {
+          max_price: this.opts.priceLimit,
+          require_parameters: true,
+          allow_fallbacks: false,
+        },
+      }),
       ...(req.reasoning &&
         (provider === "openrouter"
           ? { reasoning: { effort: req.reasoning } }
@@ -69,6 +78,13 @@ export class OpenAICompatibleClient extends HttpLlmClient {
     const choice = data.choices?.[0];
     const message = choice?.message;
     if (!message) throw new LlmError(`${req.model}: empty response`, true);
+    if (
+      this.opts.requireUsage &&
+      (typeof data.usage?.cost !== "number" ||
+        !Number.isFinite(data.usage.cost) ||
+        data.usage.cost < 0)
+    )
+      throw new LlmError("OpenRouter omitted valid cost data");
     return {
       ...(choice.finish_reason && { finishReason: choice.finish_reason }),
       content: message.content?.trim() || null,

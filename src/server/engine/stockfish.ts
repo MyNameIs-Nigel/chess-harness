@@ -1,8 +1,8 @@
 import { Chess } from "chess.js";
-import { winPercent } from "../../shared/analysis";
-import type { PositionEval, Score } from "../../shared/types";
-import { uciToSan } from "../chess/moves";
-import { UciEngine } from "./uci";
+import { winPercent } from "../../shared/analysis.js";
+import type { PositionEval, Score } from "../../shared/types.js";
+import { uciToSan } from "../chess/moves.js";
+import { UciEngine } from "./uci.js";
 
 export interface Analyzer {
   evaluate(fen: string): Promise<PositionEval>;

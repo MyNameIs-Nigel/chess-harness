@@ -1,4 +1,4 @@
-import type { PersonaId } from "./types";
+import type { PersonaId } from "./types.js";
 
 export const PERSONAS: Record<PersonaId, { label: string; style: string }> = {
   trash_talker: {

@@ -3,21 +3,25 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync } from "node:fs";
 import { createApp } from "./app";
 import { createDeps, loadConfig } from "./deps";
+import { createHostedApp } from "./hosted";
 import { GameStore } from "./game/store";
 import { createModelCatalog } from "./llm/models";
 
 const config = loadConfig();
-const deps = createDeps(config);
-const app = createApp({
-  store: new GameStore(deps),
-  models: createModelCatalog(config),
-  health: () => ({
-    openrouter: config.provider === "openrouter" && config.configured,
-    provider: config.provider,
-    llm: config.configured,
-    stockfish: true,
-  }),
-});
+const hosted = process.env.HOSTED_CHESS === "1";
+const deps = hosted ? null : createDeps(config);
+const app = deps
+  ? createApp({
+      store: new GameStore(deps),
+      models: createModelCatalog(config),
+      health: () => ({
+        openrouter: config.provider === "openrouter" && config.configured,
+        provider: config.provider,
+        llm: config.configured,
+        stockfish: true,
+      }),
+    })
+  : createHostedApp(process.env);
 
 const clientDir = "dist/client";
 if (process.env.NODE_ENV === "production") {
@@ -35,7 +39,7 @@ const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    void deps.shutdown();
+    void deps?.shutdown();
     server.close();
     process.exit(0);
   });

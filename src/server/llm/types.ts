@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from "../../shared/types";
+import type { ReasoningEffort } from "../../shared/types.js";
 
 export interface ToolCall {
   id: string;

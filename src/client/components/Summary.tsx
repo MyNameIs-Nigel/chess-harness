@@ -33,7 +33,7 @@ export function Summary({
 }: {
   game: GameSnapshot;
   onClose: () => void;
-  onRematch: () => void;
+  onRematch?: () => void;
 }) {
   const { title, detail } = resultText(game);
   const pgn = useMemo(() => toPgn(game), [game]);
@@ -120,9 +120,11 @@ export function Summary({
           >
             Paste into Lichess ↗
           </a>
-          <button className="button primary" onClick={onRematch}>
-            Rematch, swap colours
-          </button>
+          {onRematch && (
+            <button className="button primary" onClick={onRematch}>
+              Rematch, swap colours
+            </button>
+          )}
           <button className="button ghost" onClick={onClose}>
             Review the board
           </button>

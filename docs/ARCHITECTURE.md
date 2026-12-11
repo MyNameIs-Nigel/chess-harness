@@ -1,6 +1,6 @@
 # Architecture
 
-A recommendation, not a contract. The code is the source of truth.
+See [Deployment](DEPLOYMENT.md) for Vercel, Supabase and provider setup.
 
 ## What makes this fun
 
@@ -13,7 +13,7 @@ Losing to an LLM is rare. The fun is watching one think, scheme and trip up.
   illegal attempts included, appear in a "mind" panel.
 - **Banter.** Personas (trash talker, pompous GM, nervous novice, pirate,
   coach) talk through an optional `say` field. You can chat back, and the AI
-  reads your message on its next turn.
+  can reply while you wait and after the result.
 - **Real chess etiquette.** Either side can offer a draw, accept one or resign.
 - **Scoreboard at the end.** Accuracy per side, blunder counts, illegal-move
   "hallucinations", hints you used, dollars spent, and a PGN with `[%eval]`
@@ -28,8 +28,8 @@ Losing to an LLM is rare. The fun is watching one think, scheme and trip up.
 | Rules, SAN/UCI, FEN/PGN | `chess.js` (BSD-2, TypeScript)                                                                    | `chessops` is stricter and handles variants, but it is GPL and we need neither.                                     |
 | Engine                  | `stockfish` npm 19 (lite single-threaded WASM, GPL-3), spawned as a child process that speaks UCI | It loads in about 200ms and needs no native install. `STOCKFISH_PATH` swaps in a native binary using the same code. |
 | Board UI                | `react-chessboard` v5 (MIT)                                                                       | `chessground` gives the Lichess look but is GPL and not React.                                                      |
-| Server                  | Hono on Node, with Server-Sent Events                                                             | Tiny and typed, and `app.request()` makes routes testable without a socket.                                         |
-| LLM API                 | Provider adapters using plain `fetch` (OpenAI-compatible chat or Anthropic Messages)              | `LLM_PROVIDER` selects OpenRouter, Ollama, Anthropic, OpenAI, or a compatible endpoint.                             |
+| Server                  | Hono on Node, with polling on Vercel and SSE locally                                              | Tiny and typed, and `app.request()` makes routes testable without a socket.                                         |
+| LLM API                 | Provider adapters using plain `fetch` (OpenAI-compatible chat or Anthropic Messages)              | Local mode selects one provider. Hosted mode uses OpenRouter and configured OpenAI-compatible routers together.     |
 | UI / tests              | Vite + React 19, Vitest                                                                           |                                                                                                                     |
 
 ## Layout
@@ -51,7 +51,13 @@ src/
 docs/
 ```
 
-## Game flow
+## Hosted games
+
+Vercel serves the static frontend and one Hono function. PostgreSQL stores snapshots, account policy and usage. The function restores the chess position by replaying UCI moves, retaining draw-by-repetition history. An owner action takes the game row lock before mutation. AI turns are requested separately, with the expected snapshot version, so parallel tabs cannot advance the same turn twice. Readers only see committed snapshots. The owner's page can request the next AI turn, and spectators only read public board state.
+
+A separate ledger transaction reserves the estimated cost before each remote request. It holds a short PostgreSQL advisory lock to serialize budget and quota checks. Successful OpenRouter requests reconcile against reported cost. The snapshot stores the game and its transcript together. Public responses omit chat, reasoning, notebook and spend data.
+
+## Local game flow
 
 ```
 human move ─► POST /api/games/:id/actions ─► GameSession.apply()
@@ -71,8 +77,7 @@ action for a position. The server pushes the whole snapshot on every change
 **Fresh context every turn.** Each turn sends `[system, state]` and nothing
 else. The state message holds an ASCII board, FEN, the piece list, the move
 history in SAN, the last move, any check warning, a pending draw offer, the
-opponent's chat, and the AI's own notes. Token cost per turn stays flat
-instead of growing with the game. The notebook is the AI's only memory, so
+opponent's chat, and the AI's own notes. The prompt grows with SAN history but does not resend prior tool exchanges. The notebook is the AI's only memory, so
 keeping it is a real decision the model makes.
 
 **Toolset** (deliberately tiny):
@@ -84,7 +89,7 @@ keeping it is a real decision the model makes.
 | `resign`      | `say?`                                                          | yes             |
 | `accept_draw` | `say?`; offered only while the opponent's draw offer is pending | yes             |
 
-**Turn budget.** At most 6 model calls per turn. An illegal move returns an
+**Turn budget.** Hosted turns allow three model calls, each with a 12-second deadline. The local default is six. An illegal move returns an
 error that lists the legal moves, so the model can correct itself. A reply with
 no tool call gets a nudge. When the budget runs out, the harness plays a random
 legal move, marks it as a fallback, and counts it against the model. API

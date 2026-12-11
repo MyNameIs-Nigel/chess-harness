@@ -1,15 +1,15 @@
 import { Chess } from "chess.js";
-import type { LlmPlayer, MindEntry } from "../../shared/types";
-import { randomLegalMove } from "../chess/moves";
-import type { LlmClient, LlmMessage } from "../llm/types";
-import { systemPrompt, turnPrompt, type TurnContext } from "./prompt";
+import type { LlmPlayer, MindEntry } from "../../shared/types.js";
+import { randomLegalMove } from "../chess/moves.js";
+import type { LlmClient, LlmMessage } from "../llm/types.js";
+import { systemPrompt, turnPrompt, type TurnContext } from "./prompt.js";
 import {
   executeTool,
   salvageToolCalls,
   toolSpecs,
   type ToolState,
   type TurnDecision,
-} from "./tools";
+} from "./tools.js";
 
 export interface AgentOptions {
   /** Model calls allowed before the harness plays a random move. */
@@ -67,6 +67,12 @@ export async function playLlmTurn(
       ? res.toolCalls
       : salvageToolCalls(res.content ?? "").map((c, i) => ({ ...c, id: `text-${i}` }));
     if (res.content) emit({ kind: "text", text: res.content });
+    if (!native && calls.length) {
+      emit({
+        kind: "text",
+        text: "Recovered a chess tool call from the model's plain-text reply.",
+      });
+    }
 
     if (!calls.length) {
       if (res.finishReason === "length") {
@@ -79,6 +85,10 @@ export async function playLlmTurn(
         });
         continue;
       }
+      emit({
+        kind: "error",
+        text: `Attempt ${call + 1}: no chess tool call received (${res.finishReason ?? "finish reason unavailable"}). Asking the model to try again.`,
+      });
       messages.push(
         { role: "assistant", content: res.content ?? "" },
         { role: "user", content: NUDGE },
