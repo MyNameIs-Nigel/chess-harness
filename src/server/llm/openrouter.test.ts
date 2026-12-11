@@ -59,6 +59,8 @@ describe("OpenRouterClient", () => {
     expect(calls[0]!.url).toBe("https://example.test/v1/chat/completions");
     expect(calls[0]!.init.headers).toMatchObject({ Authorization: "Bearer sk-test" });
     const body = JSON.parse(calls[0]!.init.body as string);
+    expect(body).not.toHaveProperty("max_tokens");
+    expect(body).not.toHaveProperty("max_completion_tokens");
     expect(body).toMatchObject({
       model: "acme/bot",
       tool_choice: "auto",
@@ -79,6 +81,17 @@ describe("OpenRouterClient", () => {
     const { fn, calls } = fakeFetch(ok());
     await client(fn).complete({ ...req, reasoning: undefined });
     expect(JSON.parse(calls[0]!.init.body as string)).not.toHaveProperty("reasoning");
+  });
+
+  it("preserves the finish reason when reasoning uses the output budget", async () => {
+    const { fn } = fakeFetch(
+      json({ choices: [{ finish_reason: "length", message: { reasoning: "Thinking…" } }] }),
+    );
+    expect(await client(fn).complete(req)).toMatchObject({
+      finishReason: "length",
+      reasoning: "Thinking…",
+      toolCalls: [],
+    });
   });
 
   it("retries rate limits, server errors and network failures", async () => {

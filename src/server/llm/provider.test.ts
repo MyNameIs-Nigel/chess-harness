@@ -36,6 +36,7 @@ describe("provider configuration", () => {
       provider: "openrouter",
       apiKey: "old-key",
       baseUrl: "https://openrouter.ai/api/v1",
+      maxTokens: undefined,
       configured: true,
     });
   });
@@ -67,6 +68,13 @@ describe("provider configuration", () => {
 });
 
 describe("OpenAI-compatible provider requests", () => {
+  it("sends the configured output budget to OpenRouter", async () => {
+    const mock = vi.fn(async (_url: string, _init: RequestInit) => Response.json(reply));
+    const config = loadProviderConfig({ OPENROUTER_API_KEY: "secret", LLM_MAX_TOKENS: "12288" });
+    await createProviderClient(config, mock as typeof fetch).complete(req);
+    expect(JSON.parse(mock.mock.calls[0]![1].body as string)).toHaveProperty("max_tokens", 12288);
+  });
+
   it.each([
     ["ollama", "http://localhost:11434/v1", undefined, "max_tokens"],
     ["openai", "https://api.openai.com/v1", "OPENAI_API_KEY", "max_completion_tokens"],

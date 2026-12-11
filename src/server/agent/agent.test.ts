@@ -102,6 +102,23 @@ describe("playLlmTurn", () => {
     expect(outcome.decision.type === "move" && outcome.decision.move.san).toBe("c4");
   });
 
+  it("retries a truncated response at low effort without replaying partial prose", async () => {
+    const llm = new ScriptedLlm([
+      { content: "The best move might be", finishReason: "length" },
+      move("e4"),
+    ]);
+    const { outcome, entries } = await turn(llm);
+    expect(outcome.fallback).toBe(false);
+    expect(entries).toContainEqual({
+      kind: "text",
+      text: "The model hit its output limit before calling a tool.",
+    });
+    expect(llm.requests[1]?.reasoning).toBe("low");
+    expect(llm.requests[1]?.messages.slice(2)).toEqual([
+      { role: "user", content: expect.stringContaining("ran out of tokens") },
+    ]);
+  });
+
   it("reports reasoning text", async () => {
     const { entries } = await turn(
       new ScriptedLlm([{ reasoning: "e4 controls the centre", ...move("e4") }]),

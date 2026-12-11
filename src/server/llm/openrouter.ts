@@ -13,6 +13,7 @@ export interface OpenRouterOptions extends HttpOptions {
 
 interface WireResponse {
   choices?: {
+    finish_reason?: string | null;
     message?: {
       content?: string | null;
       reasoning?: string | null;
@@ -33,14 +34,14 @@ export class OpenAICompatibleClient extends HttpLlmClient {
     const provider = this.opts.provider ?? "openrouter";
     if (!this.opts.apiKey && provider !== "ollama" && provider !== "compatible")
       throw new LlmError(`${this.opts.apiKeyEnv ?? "OPENROUTER_API_KEY"} is not set on the server`);
+    const maxTokens = this.opts.maxTokens ?? (provider === "openrouter" ? undefined : 4096);
     const body = {
       model: req.model,
       messages: req.messages,
       tools: req.tools.map((t) => ({ type: "function", function: t })),
       tool_choice: "auto",
-      ...(provider === "openai"
-        ? { max_completion_tokens: this.opts.maxTokens ?? 4096 }
-        : { max_tokens: this.opts.maxTokens ?? 4096 }),
+      ...(maxTokens !== undefined &&
+        (provider === "openai" ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens })),
       ...(provider === "openrouter" && { usage: { include: true } }),
       ...(req.reasoning &&
         (provider === "openrouter"
@@ -62,9 +63,11 @@ export class OpenAICompatibleClient extends HttpLlmClient {
 
   protected parse(raw: unknown, req: CompletionRequest): CompletionResult {
     const data = raw as WireResponse;
-    const message = data.choices?.[0]?.message;
+    const choice = data.choices?.[0];
+    const message = choice?.message;
     if (!message) throw new LlmError(`${req.model}: empty response`, true);
     return {
+      ...(choice.finish_reason && { finishReason: choice.finish_reason }),
       content: message.content?.trim() || null,
       reasoning: (message.reasoning ?? message.reasoning_content)?.trim() || null,
       toolCalls: (message.tool_calls ?? []).map((c) => ({

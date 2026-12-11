@@ -17,6 +17,7 @@ export interface ProviderConfig {
   apiKeyEnv: string;
   baseUrl: string;
   models: string[];
+  maxTokens: number | undefined;
   configured: boolean;
 }
 
@@ -32,11 +33,16 @@ export function loadProviderConfig(env: NodeJS.ProcessEnv): ProviderConfig {
     throw new Error("Provider base URL must use HTTP or HTTPS");
   const apiKeyEnv = `${preset.prefix}_API_KEY`;
   const apiKey = env[apiKeyEnv]?.trim() || undefined;
+  const tokenLimit = env.LLM_MAX_TOKENS?.trim();
+  const maxTokens = tokenLimit ? Number(tokenLimit) : undefined;
+  if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1))
+    throw new Error("LLM_MAX_TOKENS must be a positive integer");
   return {
     provider,
     baseUrl,
     apiKey,
     apiKeyEnv,
+    maxTokens,
     models: [
       ...new Set(
         (env.LLM_MODELS ?? "")
@@ -50,7 +56,12 @@ export function loadProviderConfig(env: NodeJS.ProcessEnv): ProviderConfig {
 }
 
 export function createProviderClient(config: ProviderConfig, doFetch?: typeof fetch): LlmClient {
-  const opts = { apiKey: config.apiKey, baseUrl: config.baseUrl, fetch: doFetch };
+  const opts = {
+    apiKey: config.apiKey,
+    baseUrl: config.baseUrl,
+    maxTokens: config.maxTokens,
+    fetch: doFetch,
+  };
   return config.provider === "anthropic"
     ? new AnthropicClient(opts)
     : new OpenAICompatibleClient({

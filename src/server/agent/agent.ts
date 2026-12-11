@@ -49,13 +49,14 @@ export async function playLlmTurn(
   ];
   const tools = toolSpecs(ctx.drawOffered);
   let illegalMoves = 0;
+  let reasoning = player.reasoning;
 
   for (let call = 0; call < (opts.maxCalls ?? 6); call++) {
     const res = await llm.complete({
       model: player.model,
       messages,
       tools,
-      reasoning: player.reasoning,
+      reasoning,
       signal: opts.signal,
     });
     opts.onUsage?.({ costUsd: res.costUsd, tokens: res.tokens });
@@ -68,6 +69,16 @@ export async function playLlmTurn(
     if (res.content) emit({ kind: "text", text: res.content });
 
     if (!calls.length) {
+      if (res.finishReason === "length") {
+        emit({ kind: "text", text: "The model hit its output limit before calling a tool." });
+        reasoning = "low";
+        messages.push({
+          role: "user",
+          content:
+            "The previous response ran out of tokens. Call make_move with a legal move immediately, or resign. Keep analysis brief.",
+        });
+        continue;
+      }
       messages.push(
         { role: "assistant", content: res.content ?? "" },
         { role: "user", content: NUDGE },

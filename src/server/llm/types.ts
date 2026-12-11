@@ -34,6 +34,7 @@ export interface CompletionRequest {
 }
 
 export interface CompletionResult {
+  finishReason?: string;
   content: string | null;
   reasoning: string | null;
   toolCalls: ToolCall[];
