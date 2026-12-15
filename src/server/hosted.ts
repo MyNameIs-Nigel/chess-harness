@@ -110,6 +110,14 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
   const userLimit = count(env.OPENROUTER_USER_DAILY_REQUESTS, 30);
   const globalBudget = dollars(env.OPENROUTER_MONTHLY_BUDGET, 0);
   const defaultWeekly = dollars(env.USER_WEEKLY_LIMIT, 2);
+  // Reasoning models spend thousands of tokens thinking before they call a
+  // tool. The cap bounds a runaway reply; a normal turn stops well short of it.
+  const tokenCap = z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .max(131_072)
+    .parse(env.LLM_MAX_TOKENS ?? 32_768);
   const admins = new Set(
     (env.ADMIN_USER_IDS ?? "")
       .split(",")
@@ -221,9 +229,6 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
         if (req.model !== OFFLINE_MODEL_ID && !route)
           fail(503, "This provider or model is unavailable");
         const paid = route?.paid ?? false;
-        // Free models cost nothing per token, and many reason at length before
-        // calling a tool, so they get more room than paid ones.
-        const tokenCap = route && !paid ? 3072 : 1024;
         const maxTokens = Math.min(req.maxTokens ?? tokenCap, tokenCap);
         const inputBytes = Buffer.byteLength(JSON.stringify([req.messages, req.tools]));
         if (inputBytes > 48_000)

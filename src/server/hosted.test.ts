@@ -44,6 +44,7 @@ const env = {
 const bot = (model: string) => ({ kind: "llm", model });
 const human = { kind: "human" };
 let upstreamCalls = 0;
+let lastBody: { max_tokens?: number } = {};
 function upstream() {
   upstreamCalls = 0;
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -62,6 +63,7 @@ function upstream() {
     if (input.includes("openrouter"))
       return Response.json({ error: { message: "OpenRouter is down" } }, { status: 503 });
     const body = JSON.parse(String(init?.body));
+    lastBody = body;
     const message = body.tools
       ? {
           tool_calls: [{ id: "move", function: { name: "make_move", arguments: '{"move":"e5"}' } }],
@@ -139,6 +141,7 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
     expect(switched.status).toBe(200);
     const next = await advance((await switched.json()).snapshot.version);
     expect(next.moves.map((move) => move.san)).toEqual(["e4", "e5"]);
+    expect(lastBody.max_tokens).toBe(32_768);
     await advance(snapshot.version);
     expect(upstreamCalls).toBe(3);
     expect((await resumed(`${path}/actions`, { type: "abort" })).status).toBe(400);

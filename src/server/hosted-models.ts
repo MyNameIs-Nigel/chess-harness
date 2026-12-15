@@ -45,6 +45,13 @@ const offlineModel: ModelInfo = {
 
 export function hostedModels(env: NodeJS.ProcessEnv) {
   const openRouterKey = env.OPENROUTER_API_KEY;
+  // Long enough for a reasoning model to think through a large output budget.
+  const timeoutMs =
+    z.coerce
+      .number()
+      .min(10)
+      .max(600)
+      .parse(env.LLM_TIMEOUT_SECONDS ?? 180) * 1000;
   const cached = createModelCatalog({ baseUrl: openRouterUrl, apiKey: openRouterKey });
   const premiumIds = env.OPENROUTER_PAID_MODELS?.trim()
     ? env.OPENROUTER_PAID_MODELS.split(",")
@@ -64,7 +71,7 @@ export function hostedModels(env: NodeJS.ProcessEnv) {
       baseUrl: router.url,
       apiKey,
       retryDelaysMs: [],
-      timeoutMs: 12_000,
+      timeoutMs,
     });
     for (const entry of router.models) {
       const id = `${router.id}:${entry.id}`;
@@ -83,7 +90,7 @@ export function hostedModels(env: NodeJS.ProcessEnv) {
     // openrouter/free picks another free model on a retry, so one quick retry
     // usually gets past a rate-limited upstream.
     retryDelaysMs: [750],
-    timeoutMs: 15_000,
+    timeoutMs,
     priceLimit: { prompt: 0, completion: 0, request: 0 },
     requireUsage: true,
   });
@@ -91,7 +98,7 @@ export function hostedModels(env: NodeJS.ProcessEnv) {
     baseUrl: openRouterUrl,
     apiKey: openRouterKey,
     retryDelaysMs: [],
-    timeoutMs: 12_000,
+    timeoutMs,
     priceLimit: caps,
     requireUsage: true,
   });
@@ -145,11 +152,16 @@ export function hostedModels(env: NodeJS.ProcessEnv) {
           paid: false,
         };
       if (!premiumIds.includes(model)) return undefined;
+      // Reserve at the listed price when known. OpenRouter still enforces the
+      // ceiling, and the reservation is reconciled to the reported cost.
+      const known = lastKnown.get(model);
       return {
         client: paidClient,
         upstream: model,
         provider: "openrouter",
-        price: caps,
+        price: known
+          ? { prompt: known.promptPrice, completion: known.completionPrice }
+          : { prompt: caps.prompt, completion: caps.completion },
         paid: true,
       };
     },

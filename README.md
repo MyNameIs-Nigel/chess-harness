@@ -135,7 +135,7 @@ npm run format
 | `LLM_MODELS`          | automatic discovery                              | Comma-separated model IDs; overrides discovery and supplies the UI picks |
 | `STOCKFISH_PATH`      | bundled WASM build                               | Use a native Stockfish binary instead                                    |
 | `ANALYSIS_DEPTH`      | `14`                                             | Depth of the referee's search                                            |
-| `LLM_MAX_TOKENS`      | Provider default on OpenRouter, `4096` elsewhere | Output token limit per LLM request                                       |
+| `LLM_MAX_TOKENS`      | Provider default on OpenRouter, `4096` elsewhere | Output token limit per LLM request (hosted mode: `32768`)                |
 | `PORT`                | `8787`                                           | API port (Vite proxies `/api` to it in dev)                              |
 
 Behind an HTTP proxy? Node's `fetch` ignores `HTTPS_PROXY` unless you set
