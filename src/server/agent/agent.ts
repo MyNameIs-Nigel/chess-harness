@@ -42,12 +42,13 @@ export async function playLlmTurn(
     chess: new Chess(ctx.fen),
     notes: ctx.notes,
     drawOffered: ctx.drawOffered,
+    canOfferDraw: ctx.canOfferDraw && !ctx.drawOffered,
   };
   const messages: LlmMessage[] = [
     { role: "system", content: systemPrompt(ctx) },
     { role: "user", content: turnPrompt(ctx) },
   ];
-  const tools = toolSpecs(ctx.drawOffered);
+  const tools = toolSpecs(ctx.drawOffered, state.canOfferDraw);
   let illegalMoves = 0;
   let reasoning = player.reasoning;
 

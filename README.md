@@ -7,8 +7,8 @@ referees every move.
 
 ![A live game against Claude Haiku 5.5 playing a pirate](docs/screenshot.png)
 
-The AI gets a deliberately tiny toolset: `make_move`, `write_notes`, `resign` and
-`accept_draw`. Its notebook is its only memory between turns. Stockfish grades
+The AI gets a deliberately tiny toolset: `make_move`, `write_notes`, `offer_draw`,
+`accept_draw` and `resign`. Its notebook is its only memory between turns. Stockfish grades
 every move from both sides (best, excellent, good, inaccuracy, mistake, blunder),
 drives a live eval bar and ends the game with an accuracy report.
 

@@ -21,6 +21,8 @@ function ctx(overrides: Partial<TurnContext> = {}): TurnContext {
     notes: "",
     opponentMessages: [],
     drawOffered: false,
+    canOfferDraw: true,
+    ownOfferDeclined: false,
     opponentLabel: "a human player",
     persona: "pirate",
     showLegalMoves: false,
@@ -135,6 +137,32 @@ describe("playLlmTurn", () => {
     expect(entries.at(-1)).toMatchObject({ kind: "fallback" });
   });
 
+  it("offers a draw with the next move, and only when allowed", async () => {
+    const llm = new ScriptedLlm([
+      { ...call("offer_draw", { say: "Shall we call it?" }) },
+      move("e4"),
+    ]);
+    const { outcome } = await turn(llm);
+    expect(llm.requests[0]!.tools.map((t) => t.name)).toContain("offer_draw");
+    expect(outcome.decision).toMatchObject({
+      type: "move",
+      offerDraw: true,
+      say: "Shall we call it?",
+    });
+
+    const cooling = new ScriptedLlm([call("offer_draw"), move("e4", { offer_draw: true })]);
+    const { outcome: refused } = await turn(cooling, ctx({ canOfferDraw: false }));
+    expect(cooling.requests[0]!.tools.map((t) => t.name)).not.toContain("offer_draw");
+    expect(cooling.requests[1]!.messages.at(-1)).toMatchObject({
+      content: expect.stringContaining("offered a draw recently"),
+    });
+    expect(refused.decision).toMatchObject({ type: "move", offerDraw: false });
+
+    const pending = new ScriptedLlm([call("accept_draw")]);
+    await turn(pending, ctx({ drawOffered: true }));
+    expect(pending.requests[0]!.tools.map((t) => t.name)).not.toContain("offer_draw");
+  });
+
   it("resigns, and accepts draws only when one is offered", async () => {
     expect((await turn(new ScriptedLlm([call("resign", { say: "gg" })]))).outcome.decision).toEqual(
       { type: "resign", say: "gg" },
@@ -201,6 +229,7 @@ describe("turnPrompt", () => {
     expect(text).toContain('Black says: "nice try"');
     expect(text).toContain("watch h4");
     expect(text).toContain("Your legal moves:");
+    expect(turnPrompt(ctx({ ownOfferDeclined: true }))).toContain("declined your draw offer");
   });
 });
 
@@ -217,5 +246,11 @@ describe("tools", () => {
 
   it("exposes a tiny toolset", () => {
     expect(toolSpecs(false).map((t) => t.name)).toEqual(["make_move", "write_notes", "resign"]);
+    expect(toolSpecs(false, true).map((t) => t.name)).toEqual([
+      "make_move",
+      "offer_draw",
+      "write_notes",
+      "resign",
+    ]);
   });
 });

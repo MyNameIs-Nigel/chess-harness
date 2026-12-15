@@ -198,18 +198,49 @@ describe("GameSession: draws", () => {
 
   it("lets the human accept or decline an LLM's offer", async () => {
     const bot = new ScriptedLlm([
-      move("e5", { offer_draw: true }),
+      call("offer_draw"),
+      move("e5"),
       move("Nc6", { offer_draw: true }),
+      move("Nf6"),
+      move("Bc5"),
+      call("offer_draw"),
+      move("O-O"),
     ]);
     const g = game({ w: human, b: llm }, { llm: bot });
     await g.act({ type: "move", move: "e4" });
-    expect((await waitFor(g, plies(2))).drawOffer).toBe("b");
+    const offered = await waitFor(g, plies(2));
+    expect(offered.drawOffer).toBe("b");
+    expect(offered.moves.at(-1)?.drawOffer).toBe(true);
     await g.act({ type: "decline_draw" });
     expect(g.snapshot().drawOffer).toBeNull();
+
+    // Told it was declined, and must wait three of its own moves to offer again.
     await g.act({ type: "move", move: "Nf3" });
+    const cooled = await waitFor(g, plies(4));
+    expect(bot.prompt(2)).toContain("declined your draw offer");
+    expect(bot.requests[2]!.tools.map((t) => t.name)).not.toContain("offer_draw");
+    expect(cooled.drawOffer).toBeNull();
+    await g.act({ type: "move", move: "Bc4" });
+    await waitFor(g, plies(6));
+    await g.act({ type: "move", move: "d3" });
+    await waitFor(g, plies(8));
+    await g.act({ type: "move", move: "Nc3" });
     await waitFor(g, (s) => s.drawOffer === "b");
     await g.act({ type: "accept_draw" });
     expect(g.snapshot().result).toEqual({ winner: null, reason: "agreement" });
+  });
+
+  it("lets two models offer and accept a draw between themselves", async () => {
+    const bot = new ScriptedLlm([
+      call("offer_draw", { say: "Peace?" }),
+      move("e4"),
+      call("accept_draw", { say: "Gladly" }),
+    ]);
+    const g = game({ w: llm, b: { ...llm, model: "acme/bot-2" } }, { llm: bot });
+    const s = await waitFor(g, (s) => s.status === "over");
+    expect(bot.prompt(2)).toContain("offers a draw");
+    expect(s.result).toEqual({ winner: null, reason: "agreement" });
+    expect(s.chat.map((m) => m.text)).toEqual(["Peace?", "Gladly"]);
   });
 });
 

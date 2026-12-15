@@ -43,6 +43,13 @@ const TOTALS_SQL = `
     coalesce(sum(amount) filter (where account = $1 and created_at > now() - interval '7 days'), 0) as week
   from chess.usage
   where created_at >= least(${MONTH_START}, now() - interval '7 days')`;
+/** A seat's lobby label: the owner's GitHub name for the human seat. */
+const seatLabel = (color: "w" | "b") => `case
+    when g.snapshot->'players'->'${color}'->'config'->>'kind' = 'human'
+      and g.snapshot->'players'->'${color}'->>'label' = 'You'
+    then coalesce(a.github, 'You')
+    else g.snapshot->'players'->'${color}'->>'label'
+  end`;
 /** Smallest remaining allowance worth starting a premium request with. */
 const HEADROOM = 0.01;
 
@@ -50,13 +57,24 @@ function fail(status: 400 | 401 | 403 | 404 | 409 | 429 | 503, message: string):
   throw new HTTPException(status, { message });
 }
 
-function publicGame(snapshot: GameSnapshot, canPlay: boolean) {
+/** Others see the owner's GitHub name where the owner sees "You". */
+function ownerLabels(snapshot: GameSnapshot, ownerName: string | null | undefined) {
+  if (!ownerName) return snapshot.players;
+  const relabel = (player: GameSnapshot["players"]["w"]) =>
+    player.config.kind === "human" && player.label === "You"
+      ? { ...player, label: ownerName }
+      : player;
+  return { w: relabel(snapshot.players.w), b: relabel(snapshot.players.b) };
+}
+
+function publicGame(snapshot: GameSnapshot, canPlay: boolean, ownerName?: string | null) {
   return {
     ...snapshot,
     canPlay,
     ...(canPlay
       ? {}
       : {
+          players: ownerLabels(snapshot, ownerName),
           chat: [],
           mind: [],
           notes: { w: "", b: "" },
@@ -428,17 +446,18 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
     const mine = c.req.query("mine") === "1";
     if (mine && !who) fail(401, "Sign in to see your games");
     const games = await sql`
-      select id, snapshot->>'status' as status,
-        snapshot->'result'->>'reason' as reason,
-        snapshot->'players'->'w'->>'label' as white,
-        snapshot->'players'->'b'->>'label' as black
-      from chess.games
+      select g.id, g.snapshot->>'status' as status,
+        g.snapshot->'result'->>'reason' as reason,
+        ${sql.unsafe(seatLabel("w"))} as white,
+        ${sql.unsafe(seatLabel("b"))} as black
+      from chess.games g
+      left join chess.accounts a on a.id = g.owner
       where ${
         mine
-          ? sql`owner = ${who!.id}`
-          : sql`listed and coalesce(snapshot->'result'->>'reason', '') <> 'aborted'`
+          ? sql`g.owner = ${who!.id}`
+          : sql`g.listed and coalesce(g.snapshot->'result'->>'reason', '') <> 'aborted'`
       }
-      order by ${mine ? sql`created_at desc` : sql`(snapshot->>'status' = 'playing') desc, created_at desc`}
+      order by ${mine ? sql`g.created_at desc` : sql`(g.snapshot->>'status' = 'playing') desc, g.created_at desc`}
       limit 30
     `;
     return c.json(games);
@@ -471,9 +490,12 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
   app.get("/api/games/:id", async (c) => {
     const id = uuid.parse(c.req.param("id"));
     const viewer = await identity(c);
-    const [row] = await sql<Row[]>`select * from chess.games where id = ${id}`;
+    const [row] = await sql<(Row & { github: string | null })[]>`
+      select g.*, a.github from chess.games g
+      left join chess.accounts a on a.id = g.owner
+      where g.id = ${id}`;
     if (!row) fail(404, "Game not found");
-    return c.json(publicGame(row.snapshot, row.owner === viewer?.id));
+    return c.json(publicGame(row.snapshot, row.owner === viewer?.id, row.github));
   });
   app.post("/api/games/:id/actions", async (c) => {
     const { id: owner } = await identity(c, true);

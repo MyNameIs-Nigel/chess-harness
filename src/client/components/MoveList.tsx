@@ -26,6 +26,11 @@ function MoveCell({
       <button className={`move${active ? " active" : ""}`} onClick={onSelect} title={badge?.label}>
         {move.san}
         {badge && <span className={`badge badge-${move.analysis!.class}`}>{badge.icon}</span>}
+        {move.drawOffer && (
+          <span className="draw-mark" title="Offered a draw with this move">
+            ½
+          </span>
+        )}
         {move.fallback && (
           <span className="fallback-mark" title="Random move played by the harness">
             <Icon as={Dices} size={12} />

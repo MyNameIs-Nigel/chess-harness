@@ -11,7 +11,14 @@ export type TurnDecision =
 export interface ToolState {
   chess: Chess;
   notes: string;
+  /** The opponent's draw offer is waiting for an answer. */
   drawOffered: boolean;
+  /** This side may offer a draw this turn. */
+  canOfferDraw: boolean;
+  /** Set by offer_draw: the offer goes out with this turn's move. */
+  offeringDraw?: boolean;
+  /** What offer_draw asked to say, used if make_move says nothing. */
+  offerSay?: string;
 }
 
 export interface ToolResult {
@@ -35,10 +42,15 @@ const SPECS: Record<string, ToolSpec> = {
       properties: {
         move: { type: "string", description: "SAN (Nf3, exd5, O-O, e8=Q) or UCI (g1f3)." },
         say,
-        offer_draw: { type: "boolean", description: "Also offer your opponent a draw." },
       },
       required: ["move"],
     },
+  },
+  offer_draw: {
+    name: "offer_draw",
+    description:
+      "Offer your opponent a draw. The offer goes out with the move you play next, so call make_move after this. Your opponent accepts, or declines by playing on. Offer only when neither side can realistically win, or you are worse. Does not end your turn.",
+    parameters: { type: "object", properties: { say } },
   },
   write_notes: {
     name: "write_notes",
@@ -63,8 +75,10 @@ const SPECS: Record<string, ToolSpec> = {
 
 export const TOOL_NAMES = Object.keys(SPECS);
 
-export function toolSpecs(drawOffered: boolean): ToolSpec[] {
-  return Object.values(SPECS).filter((s) => drawOffered || s.name !== "accept_draw");
+export function toolSpecs(drawOffered: boolean, canOfferDraw = false): ToolSpec[] {
+  return Object.values(SPECS).filter(
+    (s) => (drawOffered || s.name !== "accept_draw") && (canOfferDraw || s.name !== "offer_draw"),
+  );
 }
 
 const clip = (s: unknown, max: number) =>
@@ -99,10 +113,13 @@ export function executeTool(name: string, rawArgs: string, state: ToolState): To
           result: `Illegal move "${args.move}".${check} Legal moves: ${state.chess.moves().join(" ")}`,
         };
       }
+      // offer_draw on make_move is still honoured for models that guess it.
+      const offerDraw =
+        state.canOfferDraw && (state.offeringDraw === true || args.offer_draw === true);
       return {
         ok: true,
-        result: `Played ${move.san}.`,
-        decision: { type: "move", move, say: message, offerDraw: args.offer_draw === true },
+        result: `Played ${move.san}.${offerDraw ? " You offered a draw." : ""}`,
+        decision: { type: "move", move, say: message ?? state.offerSay, offerDraw },
       };
     }
     case "write_notes": {
@@ -115,6 +132,24 @@ export function executeTool(name: string, rawArgs: string, state: ToolState): To
       const cut = args.notes.length > NOTES_LIMIT ? ` (truncated to ${NOTES_LIMIT} chars)` : "";
       return { ok: true, result: `Notes saved${cut}. Now make your move.` };
     }
+    case "offer_draw":
+      if (state.drawOffered)
+        return {
+          ok: false,
+          result: "Error: your opponent already offers a draw. Call accept_draw to take it.",
+        };
+      if (!state.canOfferDraw)
+        return {
+          ok: false,
+          result:
+            "Error: you offered a draw recently. Play on for a few moves before offering again.",
+        };
+      state.offeringDraw = true;
+      if (message) state.offerSay = message;
+      return {
+        ok: true,
+        result: "Draw offer ready. Now call make_move: the offer goes out with your move.",
+      };
     case "resign":
       return { ok: true, result: "You resigned.", decision: { type: "resign", say: message } };
     case "accept_draw":

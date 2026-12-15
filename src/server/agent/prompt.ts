@@ -13,6 +13,10 @@ export interface TurnContext {
   /** This side's own latest chat line, so it doesn't repeat itself. */
   lastSaid?: string;
   drawOffered: boolean;
+  /** This side may offer a draw this turn (not right after its last offer). */
+  canOfferDraw: boolean;
+  /** The opponent turned down this side's last draw offer. */
+  ownOfferDeclined: boolean;
   opponentLabel: string;
   persona: PersonaId;
   showLegalMoves: boolean;
@@ -27,6 +31,7 @@ ${PERSONAS[ctx.persona].style} Your persona only changes how you talk: always pl
 How this works:
 - Each turn you see the position, the move history and your private notebook, and nothing else from earlier turns. The notebook is your only memory: whenever your plan or assessment changes, call write_notes in the same response as make_move (max ${NOTES_LIMIT} characters, replaces the old notes).
 - End your turn with make_move, resign or accept_draw. Moves are SAN (Nf3, exd5, O-O, e8=Q) or UCI (g1f3).
+- When offer_draw is available you can call it before make_move to offer a draw with your move, as players do over the board. Offer one when the position is dead level or you are worse and see no way to win, not every move.
 - Illegal moves are rejected and you may retry, but repeated failures make the harness play a random move for you.
 - \`say\` is shown to your opponent. Keep it under 25 words.
 
@@ -59,6 +64,8 @@ export function turnPrompt(ctx: TurnContext): string {
   if (chess.inCheck()) lines.push("You are in CHECK.");
   if (ctx.drawOffered) {
     lines.push(`${them} offers a draw. Call accept_draw to accept, or make a move to decline.`);
+  } else if (ctx.ownOfferDeclined) {
+    lines.push(`${them} declined your draw offer and played on.`);
   }
   for (const msg of ctx.opponentMessages) lines.push(`${them} says: "${msg}"`);
   if (ctx.lastSaid) lines.push(`You last said: "${ctx.lastSaid}" (say something new).`);

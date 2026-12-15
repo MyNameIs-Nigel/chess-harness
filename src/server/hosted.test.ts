@@ -151,6 +151,14 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
     expect(transcript.at(-1)).toMatchObject({ speaker: "spare:free", text: "Good game." });
     const share = await (await viewer(path)).json();
     expect(share).toMatchObject({ canPlay: false, chat: [], mind: [], status: "over" });
+    // Spectators and the lobby see the owner's GitHub name; the owner sees "You".
+    expect(share.players.w.label).toBe("user-1");
+    expect((await (await resumed(path)).json()).players.w.label).toBe("You");
+    const lobby = (await (await viewer("/api/games")).json()) as { id: string; white: string }[];
+    expect(lobby.find((game) => game.id === id)).toMatchObject({
+      white: "user-1",
+      black: "spare:free",
+    });
   });
 
   it("aborts a game before both sides move and hides it from the lobby", async () => {
