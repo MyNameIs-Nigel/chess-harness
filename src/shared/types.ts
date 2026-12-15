@@ -49,6 +49,8 @@ export interface MoveRecord {
   fen: string;
   /** The harness played a random move because the AI failed to. */
   fallback: boolean;
+  /** The mover offered a draw with this move. */
+  drawOffer?: boolean;
   analysis: MoveAnalysis | null;
 }
 

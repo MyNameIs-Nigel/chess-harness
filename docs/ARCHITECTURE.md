@@ -82,12 +82,13 @@ keeping it is a real decision the model makes.
 
 **Toolset** (deliberately tiny):
 
-| Tool          | Args                                                            | Ends turn       |
-| ------------- | --------------------------------------------------------------- | --------------- |
-| `make_move`   | `move` (SAN or UCI), `say?`, `offer_draw?`                      | yes, when legal |
-| `write_notes` | `notes` (replaces notebook, capped)                             | no              |
-| `resign`      | `say?`                                                          | yes             |
-| `accept_draw` | `say?`; offered only while the opponent's draw offer is pending | yes             |
+| Tool          | Args                                                                                                                                                            | Ends turn       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `make_move`   | `move` (SAN or UCI), `say?`                                                                                                                                     | yes, when legal |
+| `write_notes` | `notes` (replaces notebook, capped)                                                                                                                             | no              |
+| `offer_draw`  | `say?`; the offer goes out with the next `make_move`. Hidden while the opponent's offer is pending, and for three of the model's own moves after its last offer | no              |
+| `resign`      | `say?`                                                                                                                                                          | yes             |
+| `accept_draw` | `say?`; offered only while the opponent's draw offer is pending                                                                                                 | yes             |
 
 **Turn budget.** Hosted turns allow three model calls, each with a 12-second deadline. The local default is six. An illegal move returns an
 error that lists the legal moves, so the model can correct itself. A reply with

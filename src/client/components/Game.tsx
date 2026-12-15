@@ -488,6 +488,11 @@ export function Game({ id }: { id: string }) {
             You offered a draw. Waiting for {game.players[opposite(me)].label}…
           </div>
         )}
+        {playing && offeredBy && !me && (
+          <div className="banner info">
+            {game.players[offeredBy].label} offers {game.players[opposite(offeredBy)].label} a draw
+          </div>
+        )}
         {!me && playing && (
           <div className="banner">
             Watching {game.players.w.label} vs {game.players.b.label}

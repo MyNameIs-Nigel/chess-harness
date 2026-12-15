@@ -154,7 +154,7 @@ export function Landing({ session }: { session: AccountState }) {
 
       <section className="section harness">
         <div>
-          <h2 className="section-title">Four tools and a notebook</h2>
+          <h2 className="section-title">Five tools and a notebook</h2>
           <p>
             Each turn the model sees the board, the move list, any chat and its own notes, and
             nothing else. It answers by calling a tool. An illegal move comes back with the list of
@@ -163,10 +163,11 @@ export function Landing({ session }: { session: AccountState }) {
           </p>
         </div>
         <pre className="tool-card">
-          <span className="tool">make_move</span>(move, say?, offer_draw?){"\n"}
+          <span className="tool">make_move</span>(move, say?){"\n"}
           <span className="tool">write_notes</span>(notes){"\n"}
-          <span className="tool">resign</span>(say?){"\n"}
-          <span className="tool">accept_draw</span>(say?)
+          <span className="tool">offer_draw</span>(say?){"\n"}
+          <span className="tool">accept_draw</span>(say?){"\n"}
+          <span className="tool">resign</span>(say?)
         </pre>
       </section>
 

@@ -41,6 +41,8 @@ export interface SessionDeps {
 export class ActionError extends Error {}
 
 const MIND_HISTORY = 20;
+/** After offering a draw, a side waits this many plies (three of its own moves) to offer again. */
+const DRAW_OFFER_COOLDOWN_PLIES = 6;
 const START_FEN = new Chess().fen();
 
 type AiOutcome = { decision: TurnDecision; fallback: boolean };
@@ -384,7 +386,10 @@ ${position} This is table talk. Reply to your opponent in under 40 words. You ca
     this.evals.push(null);
     if (opts.say) this.say(color, opts.say);
     if (opts.declineOffer && this.drawOffer === opposite(color)) this.drawOffer = null;
-    if (opts.offerDraw && !this.drawOffer) this.drawOffer = color;
+    if (opts.offerDraw && !this.drawOffer) {
+      this.drawOffer = color;
+      this.moves.at(-1)!.drawOffer = true;
+    }
 
     this.analyze(ply);
     const result = this.gameOver();
@@ -487,6 +492,7 @@ ${position} This is table talk. Reply to your opponent in under 40 words. You ca
         opponentMessages: messages,
         lastSaid: this.chat.findLast((m) => m.color === color)?.text,
         drawOffered: offerSeen,
+        ...this.drawOfferState(color),
         opponentLabel: describeForPrompt(this.players[opposite(color)].config),
         persona: config.persona,
         showLegalMoves: config.showLegalMoves,
@@ -510,6 +516,17 @@ ${position} This is table talk. Reply to your opponent in under 40 words. You ca
     stats.illegalMoves += outcome.illegalMoves;
     if (outcome.fallback) stats.fallbacks++;
     return outcome;
+  }
+
+  /** Whether `color` may offer a draw now, and whether its last offer was turned down. */
+  private drawOfferState(color: Color) {
+    const recent = this.moves.slice(-DRAW_OFFER_COOLDOWN_PLIES);
+    const mine = this.moves.at(-2);
+    return {
+      canOfferDraw:
+        this.drawOffer === null && !recent.some((m) => m.color === color && m.drawOffer),
+      ownOfferDeclined: mine?.color === color && !!mine.drawOffer && this.drawOffer !== color,
+    };
   }
 
   /** Stockfish accepts a draw only when it is clearly worse. */
