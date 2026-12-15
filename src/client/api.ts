@@ -9,7 +9,7 @@ import type {
   PlayerConfig,
 } from "../shared/types";
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
@@ -106,16 +106,4 @@ export function useGame(id: string) {
   }, [id]);
 
   return { game, missing, disconnected, setGame };
-}
-
-/** Minimal hash router: "#/game/<id>" or the setup screen. */
-export function useHashRoute() {
-  const [hash, setHash] = useState(location.hash);
-  useEffect(() => {
-    const onChange = () => setHash(location.hash);
-    addEventListener("hashchange", onChange);
-    return () => removeEventListener("hashchange", onChange);
-  }, []);
-  const gameId = /^#\/game\/([\w-]+)/.exec(hash)?.[1] ?? null;
-  return { gameId, go: (path: string) => (location.hash = path) };
 }

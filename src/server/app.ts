@@ -24,9 +24,9 @@ export const NewGameSchema = z.object({ white: PlayerSchema, black: PlayerSchema
 export const ActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("move"), move: z.string().min(1).max(20) }),
   z.object({ type: z.literal("chat"), text: z.string().min(1).max(500) }),
-  ...(["resign", "offer_draw", "accept_draw", "decline_draw", "hint", "retry"] as const).map(
-    (type) => z.object({ type: z.literal(type) }),
-  ),
+  ...(
+    ["resign", "abort", "offer_draw", "accept_draw", "decline_draw", "hint", "retry"] as const
+  ).map((type) => z.object({ type: z.literal(type) })),
 ]);
 
 export interface AppDeps {

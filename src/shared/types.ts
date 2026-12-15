@@ -91,7 +91,8 @@ export type ResultReason =
   | "insufficient"
   | "fifty_moves"
   | "agreement"
-  | "move_limit";
+  | "move_limit"
+  | "aborted";
 
 export interface GameResult {
   winner: Color | null;
@@ -131,6 +132,7 @@ export interface GameSnapshot {
 export type Action =
   | { type: "move"; move: string }
   | { type: "resign" }
+  | { type: "abort" }
   | { type: "offer_draw" }
   | { type: "accept_draw" }
   | { type: "decline_draw" }
@@ -147,6 +149,12 @@ export interface ActionResponse {
   snapshot: GameSnapshot;
   hint?: Hint;
 }
+
+/** A game can be aborted, with no result, until both sides have moved. */
+export const canAbort = (plies: number) => plies < 2;
+
+/** OpenRouter's router that picks any available free, tool-capable model. */
+export const FREE_MODEL_ID = "openrouter/free";
 
 export interface ModelInfo {
   id: string;

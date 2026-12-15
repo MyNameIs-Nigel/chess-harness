@@ -96,6 +96,18 @@ describe("GameSession: human vs LLM", () => {
     await expect(g.act({ type: "move", move: "d4" })).rejects.toThrow("over");
   });
 
+  it("aborts with no result until both sides have moved, even between two models", async () => {
+    const bots = game({ w: llm, b: llm }, { llm: new ScriptedLlm([], 5_000) });
+    const { snapshot } = await bots.act({ type: "abort" });
+    expect(snapshot).toMatchObject({ status: "over", result: { winner: null, reason: "aborted" } });
+    expect(snapshot.chat).toEqual([]);
+
+    const g = game({ w: human, b: llm }, { llm: new ScriptedLlm([move("e5")]) });
+    await g.act({ type: "move", move: "e4" });
+    await waitFor(g, plies(2));
+    await expect(g.act({ type: "abort" })).rejects.toThrow("before both sides have moved");
+  });
+
   it("detects checkmate", async () => {
     const g = game({ w: llm, b: human }, { llm: new ScriptedLlm([move("f3"), move("g4")]) });
     await waitFor(g, plies(1));

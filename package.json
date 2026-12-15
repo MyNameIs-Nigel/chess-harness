@@ -25,6 +25,7 @@
     "@supabase/supabase-js": "^2.120.0",
     "chess.js": "^1.4.0",
     "hono": "^4.13.24",
+    "lucide-react": "^1.92.0",
     "postgres": "^4.3.0",
     "react": "^19.3.1",
     "react-chessboard": "^5.12.1",

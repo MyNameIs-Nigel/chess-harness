@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { summarize } from "../../shared/analysis";
 import { toPgn } from "../../shared/pgn";
 import type { Color, GameSnapshot, MoveClass } from "../../shared/types";
-import { BADGES, formatUsd, playerIcon, resultText } from "../format";
+import { BADGES, formatUsd, resultText } from "../format";
+import { PlayerIcon } from "./icons";
 
 const SHOWN: MoveClass[] = ["best", "excellent", "good", "inaccuracy", "mistake", "blunder"];
 
@@ -68,12 +69,13 @@ export function Summary({
             return (
               <div key={c} className={`summary-side${winner === c ? " winner" : ""}`}>
                 <div className="summary-name">
-                  <span className={`swatch swatch-${c}`} /> {playerIcon(info.config)} {info.label}
+                  <span className={`swatch swatch-${c}`} /> <PlayerIcon config={info.config} />{" "}
+                  {info.label}
                 </div>
                 <div className="accuracy">
                   {accuracy === null ? "–" : `${accuracy.toFixed(1)}%`}
                 </div>
-                <div className="muted small">accuracy · {verdict(accuracy)}</div>
+                <div className="muted small">Accuracy · {verdict(accuracy)}</div>
                 <ul className="counts">
                   {SHOWN.map((cls) => (
                     <li key={cls}>
@@ -102,7 +104,7 @@ export function Summary({
         </div>
         <div className="modal-actions">
           <button className="button" onClick={copy}>
-            {copied ? "Copied!" : "Copy PGN"}
+            {copied ? "Copied" : "Copy PGN"}
           </button>
           <a
             className="button"
@@ -118,11 +120,11 @@ export function Summary({
             rel="noreferrer"
             onClick={copy}
           >
-            Paste into Lichess ↗
+            Open Lichess import
           </a>
           {onRematch && (
             <button className="button primary" onClick={onRematch}>
-              Rematch, swap colours
+              Rematch with sides swapped
             </button>
           )}
           <button className="button ghost" onClick={onClose}>
@@ -133,6 +135,8 @@ export function Summary({
     </div>
   );
 }
+
+const CONFETTI = ["#e9e0cc", "#d4a95a", "#6cc47a", "#6ea0e6", "#b08a62"];
 
 function Confetti() {
   const pieces = useMemo(
@@ -154,7 +158,7 @@ function Confetti() {
             left: `${p.left}%`,
             animationDelay: `${p.delay}s`,
             animationDuration: `${p.duration}s`,
-            background: `hsl(${p.hue} 90% 60%)`,
+            background: CONFETTI[p.hue % CONFETTI.length],
           }}
         />
       ))}

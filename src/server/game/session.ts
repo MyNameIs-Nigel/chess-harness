@@ -1,6 +1,8 @@
 import { Chess, type Move } from "chess.js";
 import { analyzeMove } from "../../shared/analysis.js";
 import {
+  FREE_MODEL_ID,
+  canAbort,
   opposite,
   colorName,
   type Action,
@@ -51,12 +53,12 @@ const newStats = (): SideStats => ({
   tokens: 0,
 });
 
-function playerLabel(cfg: PlayerConfig): string {
+export function playerLabel(cfg: PlayerConfig): string {
   switch (cfg.kind) {
     case "human":
       return cfg.name?.trim() || "You";
     case "llm":
-      return cfg.model.split("/").pop()!;
+      return cfg.model === FREE_MODEL_ID ? "Free model" : cfg.model.split("/").pop()!;
     case "stockfish":
       return `Stockfish lvl ${cfg.skill}`;
   }
@@ -195,6 +197,12 @@ export class GameSession {
       this.emit();
       return { snapshot: this.snapshot() };
     }
+    if (action.type === "abort") {
+      if (!canAbort(this.moves.length))
+        throw new ActionError("Games can only be aborted before both sides have moved");
+      this.finish({ winner: null, reason: "aborted" });
+      return { snapshot: this.snapshot() };
+    }
 
     const me = this.humanColor();
     const them = opposite(me);
@@ -284,7 +292,8 @@ export class GameSession {
     const humans = (["w", "b"] as const).filter(
       (color) => this.players[color].config.kind === "human",
     );
-    if (humans.length === 1) this.reply(opposite(humans[0]!), result);
+    if (humans.length === 1 && result.reason !== "aborted")
+      this.reply(opposite(humans[0]!), result);
     this.emit();
   }
 

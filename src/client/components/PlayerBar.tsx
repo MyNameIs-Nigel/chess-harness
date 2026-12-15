@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { PERSONAS } from "../../shared/personas";
 import type { ChatMessage, Color, PlayerInfo, SideStats } from "../../shared/types";
-import { formatUsd, playerIcon } from "../format";
+import { Dices, Lightbulb, OctagonX } from "lucide-react";
+import { formatUsd } from "../format";
+import { Icon, PlayerIcon } from "./icons";
 
 interface Props {
   color: Color;
@@ -31,7 +33,9 @@ export function PlayerBar({ color, info, stats, toMove, thinking, captured, bubb
   return (
     <div className={`playerbar${toMove ? " to-move" : ""}`}>
       <span className={`swatch swatch-${color}`} />
-      <span className="avatar">{playerIcon(cfg)}</span>
+      <span className="avatar">
+        <PlayerIcon config={cfg} size={18} />
+      </span>
       <div className="who">
         <strong title={cfg.kind === "llm" ? cfg.model : undefined}>{info.label}</strong>
         <span className="muted small">
@@ -53,23 +57,23 @@ export function PlayerBar({ color, info, stats, toMove, thinking, captured, bubb
       )}
       {thinking && (
         <span className="thinking">
-          <span className="dots" /> thinking {seconds}s
+          <span className="dots" /> Thinking <span className="figure">{seconds}s</span>
         </span>
       )}
       <div className="chips">
         {stats.illegalMoves > 0 && (
           <span className="chip bad" title="Illegal move attempts">
-            ✗ {stats.illegalMoves} illegal
+            <Icon as={OctagonX} size={14} /> {stats.illegalMoves} illegal
           </span>
         )}
         {stats.fallbacks > 0 && (
           <span className="chip bad" title="Random moves played by the harness after the AI failed">
-            🎲 {stats.fallbacks}
+            <Icon as={Dices} size={14} /> {stats.fallbacks}
           </span>
         )}
         {stats.hints > 0 && (
           <span className="chip" title="Hints used">
-            💡 {stats.hints}
+            <Icon as={Lightbulb} size={14} /> {stats.hints}
           </span>
         )}
         {cfg.kind === "llm" && (

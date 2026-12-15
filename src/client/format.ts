@@ -1,12 +1,5 @@
 import { Chess } from "chess.js";
-import type {
-  Color,
-  GameSnapshot,
-  ModelInfo,
-  MoveClass,
-  PlayerConfig,
-  ResultReason,
-} from "../shared/types";
+import type { Color, GameSnapshot, ModelInfo, MoveClass, ResultReason } from "../shared/types";
 
 export const BADGES: Record<MoveClass, { icon: string; label: string }> = {
   best: { icon: "★", label: "Best move" },
@@ -18,9 +11,6 @@ export const BADGES: Record<MoveClass, { icon: string; label: string }> = {
   forced: { icon: "□", label: "Only move" },
 };
 
-export const playerIcon = (cfg: PlayerConfig) =>
-  cfg.kind === "human" ? "🧑" : cfg.kind === "llm" ? "🤖" : "🐟";
-
 const REASONS: Record<ResultReason, string> = {
   checkmate: "by checkmate",
   resignation: "by resignation",
@@ -30,14 +20,16 @@ const REASONS: Record<ResultReason, string> = {
   fifty_moves: "by the 50-move rule",
   agreement: "by agreement",
   move_limit: "at the move limit",
+  aborted: "before the first full move",
 };
 
 export function resultText(game: GameSnapshot): { title: string; detail: string } {
   const r = game.result;
   if (!r) return { title: "In progress", detail: "" };
+  if (r.reason === "aborted") return { title: "Game aborted", detail: REASONS.aborted };
   if (!r.winner) return { title: "Draw", detail: REASONS[r.reason] };
   const label = game.players[r.winner].label;
-  return { title: label === "You" ? "You win!" : `${label} wins`, detail: REASONS[r.reason] };
+  return { title: label === "You" ? "You win" : `${label} wins`, detail: REASONS[r.reason] };
 }
 
 export function formatUsd(usd: number): string {

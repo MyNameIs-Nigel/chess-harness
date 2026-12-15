@@ -2,6 +2,7 @@ import { Chess, DEFAULT_POSITION } from "chess.js";
 import { useEffect, useRef, useState } from "react";
 import type { Arrow } from "react-chessboard";
 import {
+  canAbort,
   opposite,
   type Action,
   type Color,
@@ -11,6 +12,18 @@ import {
   type ModelInfo,
 } from "../../shared/types";
 import { api, useGame } from "../api";
+import { Link, navigate } from "../router";
+import {
+  ChartNoAxesColumn,
+  Flag,
+  FlipVertical2,
+  Handshake,
+  Lightbulb,
+  Link2,
+  SkipForward,
+  X,
+} from "lucide-react";
+import { Icon } from "./icons";
 import { BADGES, captures } from "../format";
 import { Board } from "./Board";
 import { ChatPanel } from "./ChatPanel";
@@ -50,7 +63,7 @@ function latestEval(game: GameSnapshot) {
 
 function Verdict({ game, move }: { game: GameSnapshot; move: MoveRecord | undefined }) {
   if (!move?.analysis) {
-    return <div className="verdict muted">Stockfish is watching every move…</div>;
+    return <div className="verdict muted">Stockfish grades every move</div>;
   }
   const { class: cls, bestSan } = move.analysis;
   const who = game.players[move.color].label;
@@ -83,6 +96,7 @@ export function Game({ id }: { id: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [confirmResign, setConfirmResign] = useState(false);
+  const [confirmAbort, setConfirmAbort] = useState(false);
   const [spy, toggleSpy] = useStoredFlag("chess-harness:spy", true);
   const plies = game?.moves.length ?? 0;
 
@@ -151,7 +165,7 @@ export function Game({ id }: { id: string }) {
     try {
       new Chess(game.fen).move(queued.uci);
     } catch {
-      setNotice("Premove cancelled because the move is no longer legal.");
+      setNotice("Premove cancelled because the move is no longer legal");
       return;
     }
     setHint(null);
@@ -165,9 +179,9 @@ export function Game({ id }: { id: string }) {
     return (
       <div className="center">
         <p>Game not found.</p>
-        <a className="button primary" href="#/">
+        <Link className="button primary" href="/play">
           New game
-        </a>
+        </Link>
       </div>
     );
   }
@@ -239,7 +253,7 @@ export function Game({ id }: { id: string }) {
   async function rematch() {
     try {
       const next = await api.createGame(game!.players.b.config, game!.players.w.config);
-      location.hash = `#/game/${next.id}`;
+      navigate(`/play/${next.id}`);
     } catch (e) {
       setNotice((e as Error).message);
     }
@@ -295,7 +309,7 @@ export function Game({ id }: { id: string }) {
 
         <div className="controls">
           <button className="button ghost" onClick={() => setFlipped((f) => !f)} title="Flip board">
-            ⇅ Flip
+            <Icon as={FlipVertical2} /> Flip
           </button>
           {me && playing && (
             <>
@@ -307,35 +321,45 @@ export function Game({ id }: { id: string }) {
                   if (res?.hint) setHint({ ...res.hint, ply: plies });
                 }}
               >
-                💡 Hint
+                <Icon as={Lightbulb} /> Hint
               </button>
               <button
                 className="button"
                 disabled={offeredBy !== null}
                 onClick={() => act({ type: "offer_draw" })}
               >
-                ½ Offer draw
+                <Icon as={Handshake} /> Offer draw
               </button>
               <button
                 className={`button ${confirmResign ? "danger" : ""}`}
                 onClick={() => (confirmResign ? act({ type: "resign" }) : setConfirmResign(true))}
                 onBlur={() => setConfirmResign(false)}
               >
-                {confirmResign ? "Really resign?" : "🏳 Resign"}
+                <Icon as={Flag} /> {confirmResign ? "Confirm resign" : "Resign"}
               </button>
             </>
+          )}
+          {game.canPlay !== false && playing && canAbort(plies) && (
+            <button
+              className={`button ${confirmAbort ? "danger" : ""}`}
+              title="End the game with no result. Available until both sides have moved."
+              onClick={() => (confirmAbort ? act({ type: "abort" }) : setConfirmAbort(true))}
+              onBlur={() => setConfirmAbort(false)}
+            >
+              <Icon as={X} /> {confirmAbort ? "Confirm abort" : "Abort"}
+            </button>
           )}
           {game.canPlay !== undefined && (
             <button
               className="button ghost"
               onClick={() =>
                 void navigator.clipboard.writeText(location.href).then(
-                  () => setNotice("Game link copied."),
+                  () => setNotice("Game link copied"),
                   () => setNotice("Copy the game URL from your address bar."),
                 )
               }
             >
-              Share game
+              <Icon as={Link2} /> Share
             </button>
           )}
           {queued && (
@@ -345,18 +369,18 @@ export function Game({ id }: { id: string }) {
           )}
           {!playing && (
             <button className="button primary" onClick={() => setSummaryOpen(true)}>
-              📊 Results
+              <Icon as={ChartNoAxesColumn} /> Results
             </button>
           )}
           {!live && (
             <button className="button" onClick={() => setViewPly(null)}>
-              ⏭ Back to live
+              <Icon as={SkipForward} /> Back to live
             </button>
           )}
         </div>
 
         {hint && hint.ply === plies && live && (
-          <div className="banner info">💡 Stockfish suggests {hint.san}</div>
+          <div className="banner info">Stockfish suggests {hint.san}</div>
         )}
         {disconnected && (
           <div className="banner" role="status">
@@ -438,7 +462,7 @@ export function Game({ id }: { id: string }) {
           )}
         {game.error && (
           <div className="banner error">
-            ⚠ {game.error}
+            {game.error}
             <button
               className="button tiny"
               disabled={game.canPlay === false}
@@ -450,7 +474,7 @@ export function Game({ id }: { id: string }) {
         )}
         {playing && offeredBy && me && offeredBy !== me && (
           <div className="banner info">
-            🤝 {game.players[offeredBy].label} offers a draw.
+            {game.players[offeredBy].label} offers a draw
             <button className="button tiny primary" onClick={() => act({ type: "accept_draw" })}>
               Accept
             </button>
@@ -461,12 +485,12 @@ export function Game({ id }: { id: string }) {
         )}
         {playing && offeredBy && offeredBy === me && humans.length === 1 && (
           <div className="banner">
-            🤝 You offered a draw. Waiting for {game.players[opposite(me)].label}…
+            You offered a draw. Waiting for {game.players[opposite(me)].label}…
           </div>
         )}
         {!me && playing && (
           <div className="banner">
-            👀 Spectating {game.players.w.label} vs {game.players.b.label}
+            Watching {game.players.w.label} vs {game.players.b.label}
           </div>
         )}
         {!live && (

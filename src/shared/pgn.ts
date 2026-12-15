@@ -8,7 +8,7 @@ function evalComment(score: Score): string {
 }
 
 export function resultTag(s: Pick<GameSnapshot, "result">): string {
-  if (!s.result) return "*";
+  if (!s.result || s.result.reason === "aborted") return "*";
   if (!s.result.winner) return "1/2-1/2";
   return s.result.winner === "w" ? "1-0" : "0-1";
 }

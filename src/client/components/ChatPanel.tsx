@@ -21,10 +21,10 @@ export function ChatPanel({
   const canChat = me !== null;
   return (
     <div className="panel chat-panel">
-      <h3>💬 Table talk</h3>
+      <h3 className="panel-title">Table talk</h3>
       <div className="chat" ref={scroller}>
         {game.chat.length === 0 && (
-          <p className="muted small pad">Quiet so far. Say something provocative.</p>
+          <p className="muted small pad">Quiet so far. Say something provocative</p>
         )}
         {game.chat.map((m, i) => (
           <div key={i} className={`msg ${m.color === me ? "mine" : ""}`}>
