@@ -2,7 +2,7 @@
 
 Vercel serves the Vite site and Hono API. Supabase provides GitHub sign-in and PostgreSQL. Stockfish runs inside the API function. The app needs no separately hosted web server or worker.
 
-**Vercel Hobby can run this configuration** for a personal, non-commercial site within Hobby usage limits. The function has a 60-second ceiling. Choose Pro for commercial use or when you need more capacity. A model allowance is an internal budget funded by the operator. The app does not accept user payments. [Vercel Hobby](https://vercel.com/docs/plans/hobby) · [Function limits](https://vercel.com/docs/functions/limitations)
+**This configuration targets Vercel Pro.** `vercel.json` gives the API function up to 800 seconds, because reasoning models can think for minutes on a single move. On Hobby, lower `maxDuration` to 300 and `LLM_TIMEOUT_SECONDS` to about 90 so three calls fit in one turn. A model allowance is an internal budget funded by the operator. The app does not accept user payments. [Vercel Hobby](https://vercel.com/docs/plans/hobby) · [Function limits](https://vercel.com/docs/functions/limitations)
 
 ## Configure the project
 
@@ -25,6 +25,8 @@ Vercel serves the Vite site and Hono API. Supabase provides GitHub sign-in and P
 | `USER_WEEKLY_LIMIT`              | Default premium allowance per account, in USD per rolling 7 days. Defaults to 2             |
 | `OPENROUTER_PAID_MODELS`         | Premium OpenRouter model IDs. Defaults to Claude Haiku 5.5, GPT-6 Luna, DeepSeek V4.1 Flash |
 | `CHESS_ROUTERS`                  | Optional JSON configuration for simultaneous OpenAI-compatible routers                      |
+| `LLM_MAX_TOKENS`                 | Output token cap per model request in hosted mode. Defaults to 32768, at most 131072        |
+| `LLM_TIMEOUT_SECONDS`            | Per-request model timeout in hosted mode. Defaults to 180                                   |
 | `VITE_CONTACT_EMAIL`             | Optional contact address shown on the privacy and terms pages                               |
 
 All provider keys and the database URL are server secrets. Only the Supabase URL and publishable key belong in the frontend build. The OpenRouter free allowance is shared by users of the key. Failed generations can consume provider quota. [OpenRouter free model limits](https://openrouter.ai/collections/free-models)

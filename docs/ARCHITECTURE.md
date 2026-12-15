@@ -90,7 +90,7 @@ keeping it is a real decision the model makes.
 | `resign`      | `say?`                                                                                                                                                          | yes             |
 | `accept_draw` | `say?`; offered only while the opponent's draw offer is pending                                                                                                 | yes             |
 
-**Turn budget.** Hosted turns allow three model calls, each with a 12-second deadline. The local default is six. An illegal move returns an
+**Turn budget.** Hosted turns allow three model calls, each with an output cap of `LLM_MAX_TOKENS` (default 32,768) and a `LLM_TIMEOUT_SECONDS` deadline (default 180), so reasoning models can think at length. The local default is six. An illegal move returns an
 error that lists the legal moves, so the model can correct itself. A reply with
 no tool call gets a nudge. When the budget runs out, the harness plays a random
 legal move, marks it as a fallback, and counts it against the model. API
