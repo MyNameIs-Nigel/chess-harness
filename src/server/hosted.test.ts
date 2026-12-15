@@ -85,7 +85,7 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
         "create schema if not exists auth; create table if not exists auth.users (id uuid primary key)",
       );
       await db`insert into auth.users values (${owner}), (${admin}) on conflict do nothing`;
-      await db.unsafe(await readFile(new URL("../../db/001_hosted.sql", import.meta.url), "utf8"));
+      await db.unsafe(await readFile(new URL("../../supabase/schemas/chess.sql", import.meta.url), "utf8"));
     } finally {
       await db.end();
     }

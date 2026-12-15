@@ -1,0 +1,41 @@
+name: Migrate database
+
+# Applies new migrations in supabase/migrations to the hosted Supabase project
+# whenever they land on main. ci.yml previews them on the pull request first.
+#
+# Repository secret:   SUPABASE_ACCESS_TOKEN  (scoped personal access token)
+# Repository variable: SUPABASE_PROJECT_ID    (hosted project ref)
+# Optional: add required reviewers to the "production" environment to approve each run.
+
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/migrations/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-migrate
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply migrations to production
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx supabase link --project-ref "${{ vars.SUPABASE_PROJECT_ID }}"
+      - name: Show pending migrations
+        run: npx supabase db push --remote --dry-run
+      - name: Apply
+        run: npx supabase db push --remote --yes

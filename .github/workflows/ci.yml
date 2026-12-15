@@ -1,0 +1,68 @@
+name: CI
+
+# Pull requests into main: test the app, check the schema files against the
+# migrations, and preview the migrations against the hosted project.
+# migrate.yml applies them after merge.
+#
+# Repository secrets:
+#   SUPABASE_ACCESS_TOKEN  scoped personal access token for the chess-harness project
+# Repository variables:
+#   SUPABASE_PROJECT_ID    hosted project ref, e.g. pmidqjieawevbabygpqx
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Typecheck, test and build
+    runs-on: ubuntu-latest
+    services:
+      # Plain, disposable Postgres for the hosted-mode integration tests.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CHESS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  schema:
+    name: Check migrations
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Apply all migrations to a fresh local database
+        run: npx supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+      - name: Fail if supabase/schemas has changes with no migration
+        run: npx supabase db schema declarative sync --exit-code
+      - name: Advisors
+        run: npx supabase db advisors
+      - name: Preview migrations on the hosted project
+        # Skipped for pull requests from forks, which receive no secrets.
+        if: env.SUPABASE_ACCESS_TOKEN != ''
+        run: |
+          npx supabase link --project-ref "${{ vars.SUPABASE_PROJECT_ID }}"
+          npx supabase db push --remote --dry-run
