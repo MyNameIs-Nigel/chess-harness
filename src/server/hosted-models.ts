@@ -1,10 +1,17 @@
 import { z } from "zod";
-import type { ModelInfo } from "../shared/types.js";
+import { FREE_MODEL_ID, type ModelInfo } from "../shared/types.js";
 import { createModelCatalog, OFFLINE_MODEL_ID } from "./llm/models.js";
 import { OpenAICompatibleClient, OpenRouterClient } from "./llm/openrouter.js";
 
 const openRouterUrl = "https://openrouter.ai/api/v1";
+/** Highest OpenRouter price, per million tokens, a premium model may cost. */
 const caps = { prompt: 1, completion: 5, request: 0 };
+/** Cheap models that played well in live tests. Override with OPENROUTER_PAID_MODELS. */
+export const DEFAULT_PREMIUM_MODELS = [
+  "anthropic/claude-haiku-5.5",
+  "openai/gpt-6-luna",
+  "deepseek/deepseek-v4.1-flash",
+];
 const routerSchema = z.object({
   id: z
     .string()
@@ -21,20 +28,33 @@ const routerSchema = z.object({
   ),
 });
 
+const freeModel: ModelInfo = {
+  id: FREE_MODEL_ID,
+  name: "Free model",
+  promptPrice: 0,
+  completionPrice: 0,
+  reasoning: false,
+};
+const offlineModel: ModelInfo = {
+  id: OFFLINE_MODEL_ID,
+  name: "Random mover (offline)",
+  promptPrice: 0,
+  completionPrice: 0,
+  reasoning: false,
+};
+
 export function hostedModels(env: NodeJS.ProcessEnv) {
-  const cached = createModelCatalog({ baseUrl: openRouterUrl, apiKey: env.OPENROUTER_API_KEY });
-  let lastKnown: ModelInfo[] = [];
-  const openRouterPaid = new Set(
-    (env.OPENROUTER_PAID_MODELS ?? "").split(",").map((id) => id.trim()),
-  );
+  const openRouterKey = env.OPENROUTER_API_KEY;
+  const cached = createModelCatalog({ baseUrl: openRouterUrl, apiKey: openRouterKey });
+  const premiumIds = env.OPENROUTER_PAID_MODELS?.trim()
+    ? env.OPENROUTER_PAID_MODELS.split(",")
+        .map((id) => id.trim())
+        .filter((id) => id && id !== FREE_MODEL_ID)
+    : DEFAULT_PREMIUM_MODELS;
+  let lastKnown = new Map<string, ModelInfo>();
   const additional = new Map<
     string,
-    {
-      model: ModelInfo;
-      upstream: string;
-      client: OpenAICompatibleClient;
-      provider: string;
-    }
+    { model: ModelInfo; upstream: string; client: OpenAICompatibleClient; provider: string }
   >();
   for (const router of z.array(routerSchema).parse(JSON.parse(env.CHESS_ROUTERS ?? "[]"))) {
     const apiKey = env[router.keyEnv];
@@ -57,57 +77,53 @@ export function hostedModels(env: NodeJS.ProcessEnv) {
       });
     }
   }
-  const openRouter = (free: boolean) =>
-    new OpenRouterClient({
-      baseUrl: openRouterUrl,
-      apiKey: env.OPENROUTER_API_KEY,
-      retryDelaysMs: [],
-      timeoutMs: 12_000,
-      priceLimit: free ? { prompt: 0, completion: 0, request: 0 } : caps,
-      requireUsage: true,
-    });
+  const freeClient = new OpenRouterClient({
+    baseUrl: openRouterUrl,
+    apiKey: openRouterKey,
+    // openrouter/free picks another free model on a retry, so one quick retry
+    // usually gets past a rate-limited upstream.
+    retryDelaysMs: [750],
+    timeoutMs: 15_000,
+    priceLimit: { prompt: 0, completion: 0, request: 0 },
+    requireUsage: true,
+  });
+  const paidClient = new OpenRouterClient({
+    baseUrl: openRouterUrl,
+    apiKey: openRouterKey,
+    retryDelaysMs: [],
+    timeoutMs: 12_000,
+    priceLimit: caps,
+    requireUsage: true,
+  });
   const free = (m: ModelInfo) => m.promptPrice === 0 && m.completionPrice === 0;
+  const extra = () => [...additional.values()].map((entry) => entry.model);
+
   return {
-    configured: Boolean(env.OPENROUTER_API_KEY || additional.size),
+    configured: Boolean(openRouterKey || additional.size),
     free,
-    async catalog() {
-      if (!env.OPENROUTER_API_KEY)
-        return {
-          models: [
+    async catalog(): Promise<{ models: ModelInfo[]; live: boolean }> {
+      if (!openRouterKey) return { models: [offlineModel, ...extra()], live: true };
+      if (!premiumIds.length) return { models: [freeModel, ...extra()], live: true };
+      const result = await cached();
+      if (result.live) lastKnown = new Map(result.models.map((m) => [m.id, m]));
+      const premium = premiumIds.flatMap((id): ModelInfo[] => {
+        const known = lastKnown.get(id);
+        // Without a live price, list the model at the ceiling price we enforce.
+        if (!known)
+          return [
             {
-              id: OFFLINE_MODEL_ID,
-              name: "Random mover (offline)",
-              promptPrice: 0,
-              completionPrice: 0,
+              id,
+              name: id.split("/").pop()!,
+              promptPrice: caps.prompt,
+              completionPrice: caps.completion,
+              pricingKnown: false,
               reasoning: false,
             },
-            ...[...additional.values()].map((entry) => entry.model),
-          ],
-          live: true,
-        };
-      const result = await cached();
-      if (result.live) lastKnown = result.models;
-      const candidates = result.live
-        ? result.models
-        : [result.models[0]!, ...lastKnown.filter((m) => m.id !== OFFLINE_MODEL_ID)];
-      const models = candidates
-        .filter(
-          (m) =>
-            m.id === OFFLINE_MODEL_ID ||
-            (!!env.OPENROUTER_API_KEY &&
-              ((m.id.endsWith(":free") && free(m)) ||
-                (openRouterPaid.has(m.id) &&
-                  m.promptPrice <= caps.prompt &&
-                  m.completionPrice <= caps.completion))),
-        )
-        .map((m) => ({
-          ...m,
-          ...(m.id !== OFFLINE_MODEL_ID && { name: `${m.name} · OpenRouter` }),
-        }));
-      return {
-        models: [...models, ...[...additional.values()].map((entry) => entry.model)],
-        live: result.live,
-      };
+          ];
+        if (known.promptPrice > caps.prompt || known.completionPrice > caps.completion) return [];
+        return [{ ...known, name: known.name.replace(/^[^:]+:\s*/, "") }];
+      });
+      return { models: [freeModel, ...premium, ...extra()], live: result.live };
     },
     route(model: string) {
       const entry = additional.get(model);
@@ -119,14 +135,22 @@ export function hostedModels(env: NodeJS.ProcessEnv) {
           price: { prompt: entry.model.promptPrice, completion: entry.model.completionPrice },
           paid: !free(entry.model),
         };
-      const isFree = model.endsWith(":free");
-      if (!env.OPENROUTER_API_KEY || (!isFree && !openRouterPaid.has(model))) return undefined;
+      if (!openRouterKey) return undefined;
+      if (model === FREE_MODEL_ID)
+        return {
+          client: freeClient,
+          upstream: model,
+          provider: "openrouter",
+          price: { prompt: 0, completion: 0 },
+          paid: false,
+        };
+      if (!premiumIds.includes(model)) return undefined;
       return {
-        client: openRouter(isFree),
+        client: paidClient,
         upstream: model,
         provider: "openrouter",
-        price: isFree ? { prompt: 0, completion: 0 } : caps,
-        paid: !isFree,
+        price: caps,
+        paid: true,
       };
     },
   };

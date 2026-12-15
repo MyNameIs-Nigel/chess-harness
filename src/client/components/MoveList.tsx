@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { GameSnapshot, MoveRecord } from "../../shared/types";
+import { Dices } from "lucide-react";
 import { BADGES } from "../format";
+import { Icon } from "./icons";
 
 interface Props {
   game: GameSnapshot;
@@ -24,7 +26,11 @@ function MoveCell({
       <button className={`move${active ? " active" : ""}`} onClick={onSelect} title={badge?.label}>
         {move.san}
         {badge && <span className={`badge badge-${move.analysis!.class}`}>{badge.icon}</span>}
-        {move.fallback && <span title="Random move played by the harness">🎲</span>}
+        {move.fallback && (
+          <span className="fallback-mark" title="Random move played by the harness">
+            <Icon as={Dices} size={12} />
+          </span>
+        )}
       </button>
     </td>
   );

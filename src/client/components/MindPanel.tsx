@@ -1,4 +1,6 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { Icon } from "./icons";
 import type { GameSnapshot, MindEntry } from "../../shared/types";
 
 function prettyArgs(args: string): string {
@@ -17,25 +19,23 @@ function Entry({ entry }: { entry: MindEntry }) {
     case "reasoning":
       return (
         <details className="entry reasoning">
-          <summary>💭 reasoning</summary>
+          <summary>Reasoning</summary>
           <p>{entry.text}</p>
         </details>
       );
     case "text":
-      return <p className="entry text">🗨 {entry.text}</p>;
+      return <p className="entry text">{entry.text}</p>;
     case "tool":
       return (
         <div className={`entry tool ${entry.ok ? "ok" : "fail"}`}>
           <code>{entry.name}</code> <span className="args">{prettyArgs(entry.args)}</span>
-          <div className="result">
-            {entry.ok ? "✓" : "✗"} {entry.result}
-          </div>
+          <div className="result">{entry.result}</div>
         </div>
       );
     case "fallback":
-      return <p className="entry fallback">🎲 {entry.text}</p>;
+      return <p className="entry fallback">{entry.text}</p>;
     case "error":
-      return <p className="entry error">⚠ {entry.text}</p>;
+      return <p className="entry error">{entry.text}</p>;
   }
 }
 
@@ -59,29 +59,29 @@ export function MindPanel({
   if (!llmSeats.length) {
     return (
       <div className="panel mind-panel">
-        <h3>🧠 AI mind</h3>
-        <p className="muted small pad">No LLM in this game, so nothing to spy on.</p>
+        <h3 className="panel-title">Model’s mind</h3>
+        <p className="muted small pad">No model in this game, so there is nothing to read</p>
       </div>
     );
   }
 
   return (
     <div className="panel mind-panel">
-      <h3>
-        🧠 AI mind
+      <h3 className="panel-title">
+        Model’s mind
         <button
           className="button tiny ghost"
           onClick={onToggleSpy}
-          title="Hide or reveal the AI's thoughts"
+          title="Hide or reveal the model’s thoughts"
         >
-          {spy ? "🙈 Hide" : "👁 Spy"}
+          <Icon as={spy ? EyeOff : Eye} size={14} /> {spy ? "Hide" : "Reveal"}
         </button>
       </h3>
       <div className={`mind${spy ? "" : " hidden-thoughts"}`} ref={scroller}>
         {llmSeats.map((c) => (
           <div key={c} className="notebook">
-            <div className="notebook-title">📓 {game.players[c].label}'s notebook</div>
-            <pre>{game.notes[c] || "(empty)"}</pre>
+            <div className="notebook-title">{game.players[c].label}’s notebook</div>
+            <pre>{game.notes[c] || "Nothing written yet"}</pre>
           </div>
         ))}
         {game.mind.map((turn, index) => (

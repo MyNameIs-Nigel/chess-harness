@@ -5,6 +5,8 @@ import { BADGES } from "../format";
 import { Chessboard, type Arrow } from "react-chessboard";
 
 interface Props {
+  /** Distinct per board on one page. */
+  id?: string;
   fen: string;
   orientation: "white" | "black";
   /** The human may move the side to move. */
@@ -20,6 +22,7 @@ const PROMOTIONS = ["q", "r", "b", "n"] as const;
 const GLYPH: Record<string, string> = { q: "♛", r: "♜", b: "♝", n: "♞" };
 
 export function Board({
+  id = "main",
   fen,
   orientation,
   interactive,
@@ -65,7 +68,7 @@ export function Board({
   const squareStyles: Record<string, CSSProperties> = {};
   if (lastMove) {
     squareStyles[lastMove.from] = squareStyles[lastMove.to] = {
-      background: "rgba(255, 210, 70, 0.42)",
+      background: "rgba(214, 170, 82, 0.5)",
     };
   }
   if (chess.inCheck()) {
@@ -73,10 +76,10 @@ export function Board({
     if (king)
       squareStyles[king] = {
         background:
-          "radial-gradient(circle, rgba(255,40,40,.9) 0%, rgba(255,40,40,.25) 60%, transparent 75%)",
+          "radial-gradient(circle, rgba(214,82,64,.85) 0%, rgba(214,82,64,.25) 60%, transparent 75%)",
       };
   }
-  if (selected) squareStyles[selected] = { background: "rgba(90, 170, 255, 0.5)" };
+  if (selected) squareStyles[selected] = { background: "rgba(110, 160, 230, 0.5)" };
   for (const m of targets) {
     squareStyles[m.to] = {
       ...squareStyles[m.to],
@@ -92,7 +95,7 @@ export function Board({
     <div className="board">
       <Chessboard
         options={{
-          id: "main",
+          id,
           position: fen,
           boardOrientation: orientation,
           allowDragging: interactive,
@@ -110,8 +113,10 @@ export function Board({
           },
           squareStyles,
           arrows,
-          lightSquareStyle: { backgroundColor: "#eeeed2" },
-          darkSquareStyle: { backgroundColor: "#769656" },
+          lightSquareStyle: { backgroundColor: "#e9e0cc" },
+          darkSquareStyle: { backgroundColor: "#b08a62" },
+          lightSquareNotationStyle: { color: "#9c7b55", fontSize: "11px", fontWeight: 500 },
+          darkSquareNotationStyle: { color: "#f1e9d8", fontSize: "11px", fontWeight: 500 },
           animationDurationInMs: 180,
         }}
       />

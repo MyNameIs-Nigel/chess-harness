@@ -55,7 +55,7 @@ docs/
 
 Vercel serves the static frontend and one Hono function. PostgreSQL stores snapshots, account policy and usage. The function restores the chess position by replaying UCI moves, retaining draw-by-repetition history. An owner action takes the game row lock before mutation. AI turns are requested separately, with the expected snapshot version, so parallel tabs cannot advance the same turn twice. Readers only see committed snapshots. The owner's page can request the next AI turn, and spectators only read public board state.
 
-A separate ledger transaction reserves the estimated cost before each remote request. It holds a short PostgreSQL advisory lock to serialize budget and quota checks. Successful OpenRouter requests reconcile against reported cost. The snapshot stores the game and its transcript together. Public responses omit chat, reasoning, notebook and spend data.
+Signed-in accounts get one free model (`openrouter/free`) and a short list of inexpensive premium models limited by a weekly allowance per account and a monthly budget for the site. A separate ledger transaction reserves the estimated cost before each remote request. It holds a short PostgreSQL advisory lock to serialize budget and quota checks. Successful OpenRouter requests reconcile against reported cost. The snapshot stores the game and its transcript together. Public responses omit chat, reasoning, notebook and spend data.
 
 ## Local game flow
 

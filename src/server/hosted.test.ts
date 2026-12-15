@@ -1,17 +1,21 @@
 import { readFile } from "node:fs/promises";
 import postgres from "postgres";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { GameSnapshot } from "../shared/types";
+import { FREE_MODEL_ID, type GameSnapshot } from "../shared/types";
 import { createHostedApp } from "./hosted";
 
 const database = process.env.CHESS_TEST_DATABASE_URL;
 const owner = "00000000-0000-4000-8000-000000000001";
 const admin = "00000000-0000-4000-8000-000000000002";
+const leaver = "00000000-0000-4000-8000-000000000003";
+const users = [owner, admin, leaver];
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     auth: {
       getClaims: (token: string) => ({
-        data: token === owner || token === admin ? { claims: { sub: token } } : null,
+        data: users.includes(token)
+          ? { claims: { sub: token, user_metadata: { user_name: `user-${token.slice(-1)}` } } }
+          : null,
       }),
     },
   }),
@@ -47,8 +51,9 @@ function upstream() {
       return Response.json({
         data: [
           {
-            id: "spare/free:free",
-            pricing: { prompt: "0", completion: "0" },
+            id: "anthropic/claude-haiku-5.5",
+            name: "Anthropic: Claude Haiku 5.5",
+            pricing: { prompt: "0.0000001", completion: "0.0000005" },
             supported_parameters: ["tools"],
           },
         ],
@@ -84,8 +89,11 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
       await db.unsafe(
         "create schema if not exists auth; create table if not exists auth.users (id uuid primary key)",
       );
-      await db`insert into auth.users values (${owner}), (${admin}) on conflict do nothing`;
-      await db.unsafe(await readFile(new URL("../../supabase/schemas/chess.sql", import.meta.url), "utf8"));
+      for (const user of users)
+        await db`insert into auth.users values (${user}) on conflict do nothing`;
+      await db.unsafe(
+        await readFile(new URL("../../supabase/schemas/chess.sql", import.meta.url), "utf8"),
+      );
     } finally {
       await db.end();
     }
@@ -97,12 +105,13 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
     const app = createHostedApp(env);
     const player = client(app, owner);
     const viewer = client(app);
-    expect(
-      (await viewer("/api/games", { white: human, black: bot("spare/free:free") })).status,
-    ).toBe(401);
-    const created = await player("/api/games", { white: human, black: bot("spare/free:free") });
+    expect((await viewer("/api/games", { white: human, black: bot(FREE_MODEL_ID) })).status).toBe(
+      401,
+    );
+    const created = await player("/api/games", { white: human, black: bot(FREE_MODEL_ID) });
     expect(created.status).toBe(201);
-    const { id } = (await created.json()) as GameSnapshot;
+    const { id, players } = (await created.json()) as GameSnapshot;
+    expect(players.b.label).toBe("Free model");
     const path = `/api/games/${id}`;
     expect((await client(app, admin)(`${path}/actions`, { type: "resign" })).status).toBe(404);
     const reply = await player(`${path}/actions`, { type: "move", move: "e4" });
@@ -120,6 +129,8 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
       ).snapshot as GameSnapshot;
     const stalled = await advance(snapshot.version);
     expect(stalled.error).toContain("OpenRouter is down");
+    // The free router gets one quick retry.
+    expect(upstreamCalls).toBe(2);
     const switched = await resumed(`${path}/actions`, {
       type: "switch_model",
       color: "b",
@@ -129,7 +140,8 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
     const next = await advance((await switched.json()).snapshot.version);
     expect(next.moves.map((move) => move.san)).toEqual(["e4", "e5"]);
     await advance(snapshot.version);
-    expect(upstreamCalls).toBe(2);
+    expect(upstreamCalls).toBe(3);
+    expect((await resumed(`${path}/actions`, { type: "abort" })).status).toBe(400);
 
     const over = await resumed(`${path}/actions`, { type: "resign" });
     expect((await over.json()).snapshot.chat.at(-1)?.text).toBe("Good game.");
@@ -141,43 +153,49 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
     expect(share).toMatchObject({ canPlay: false, chat: [], mind: [], status: "over" });
   });
 
-  it("enforces per-role policies and denies paid requests above the monthly allowance", async () => {
+  it("aborts a game before both sides move and hides it from the lobby", async () => {
+    upstream();
+    const app = createHostedApp(env);
+    const player = client(app, owner);
+    const created = await player("/api/games", { white: human, black: bot("spare:free") });
+    const { id } = (await created.json()) as GameSnapshot;
+    const aborted = await player(`/api/games/${id}/actions`, { type: "abort" });
+    expect(aborted.status).toBe(200);
+    expect((await aborted.json()).snapshot).toMatchObject({
+      status: "over",
+      result: { winner: null, reason: "aborted" },
+    });
+    const lobby = (await (await client(app)("/api/games")).json()) as { id: string }[];
+    expect(lobby.some((game) => game.id === id)).toBe(false);
+    const mine = (await (await player("/api/games?mine=1")).json()) as { id: string }[];
+    expect(mine.some((game) => game.id === id)).toBe(true);
+    expect(upstreamCalls).toBe(0);
+  });
+
+  it("limits premium models to the weekly allowance an admin sets, and blocks accounts", async () => {
     upstream();
     const app = createHostedApp(env);
     const player = client(app, owner);
     const manage = client(app, admin);
-    await player("/api/account");
-    expect((await player("/api/admin/models")).status).toBe(403);
-    expect(
-      (
-        await manage(
-          "/api/admin/models",
-          { model: "spare:paid", guest: true, trusted: true },
-          "PUT",
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await manage(
-          "/api/admin/models",
-          { model: "spare:paid", guest: false, trusted: true },
-          "PUT",
-        )
-      ).status,
-    ).toBe(200);
-    expect((await player("/api/games", { white: bot("spare:paid"), black: human })).status).toBe(
-      400,
+    const me = await (await player("/api/account")).json();
+    expect(me).toMatchObject({
+      github: "user-1",
+      admin: false,
+      premium: { status: "available", used: 0 },
+    });
+    expect((await player("/api/admin/overview")).status).toBe(403);
+    expect((await player("/api/admin/accounts")).status).toBe(403);
+    const offered = (await (await player("/api/models")).json()).models.map(
+      (m: { id: string }) => m.id,
     );
-    expect(
-      (
-        await manage(
-          `/api/admin/accounts/${owner}`,
-          { role: "trusted", monthlyBudget: 0.000001 },
-          "PUT",
-        )
-      ).status,
-    ).toBe(200);
+    expect(offered).toEqual([
+      FREE_MODEL_ID,
+      "anthropic/claude-haiku-5.5",
+      "openai/gpt-6-luna",
+      "deepseek/deepseek-v4.1-flash",
+      "spare:free",
+      "spare:paid",
+    ]);
     const created = await player("/api/games", {
       white: bot("spare:paid"),
       black: human,
@@ -185,10 +203,57 @@ describe.skipIf(!database)("hosted game routes using disposable PostgreSQL", () 
     });
     expect(created.status).toBe(201);
     const { id, version } = (await created.json()) as GameSnapshot;
+
+    const accounts = await (await manage("/api/admin/accounts?q=user-1")).json();
+    expect(accounts).toMatchObject([{ id: owner, github: "user-1", effectiveLimit: 2 }]);
+    expect(
+      (
+        await manage(
+          `/api/admin/accounts/${owner}`,
+          { weeklyLimit: 0.000001, blocked: false },
+          "PUT",
+        )
+      ).status,
+    ).toBe(200);
     const action = await player(`/api/games/${id}/actions`, { type: "advance", version });
-    expect((await action.json()).snapshot.error).toContain("monthly model budget");
+    expect((await action.json()).snapshot.error).toContain("premium allowance");
     expect(upstreamCalls).toBe(0);
+    expect((await (await player("/api/account")).json()).premium.status).toBe("used_up");
+    const limited = (await (await player("/api/models")).json()).models.map(
+      (m: { id: string }) => m.id,
+    );
+    expect(limited).toEqual([FREE_MODEL_ID, "spare:free"]);
     const lobby = await (await client(app)("/api/games")).json();
     expect(lobby.some((game: { id: string }) => game.id === id)).toBe(false);
+
+    await manage(`/api/admin/accounts/${owner}`, { weeklyLimit: null, blocked: true }, "PUT");
+    expect((await player("/api/games", { white: human, black: bot("spare:free") })).status).toBe(
+      403,
+    );
+    await manage(`/api/admin/accounts/${owner}`, { weeklyLimit: null, blocked: false }, "PUT");
+    const overview = await (await manage("/api/admin/overview")).json();
+    expect(overview).toMatchObject({ settings: { monthlyBudget: 1, defaultWeeklyLimit: 2 } });
+  });
+
+  it("exports and deletes an account with its games", async () => {
+    upstream();
+    const app = createHostedApp(env);
+    const player = client(app, leaver);
+    const created = await player("/api/games", { white: human, black: bot("spare:free") });
+    const { id } = (await created.json()) as GameSnapshot;
+    await player(`/api/games/${id}/actions`, { type: "move", move: "e4" });
+    await player(`/api/games/${id}/actions`, { type: "advance", version: 2 });
+    const exported = await (await player("/api/account/export")).json();
+    expect(exported.account.id).toBe(leaver);
+    expect(exported.games).toHaveLength(1);
+    expect((await player("/api/account", undefined, "DELETE")).status).toBe(200);
+    const db = postgres(database!);
+    try {
+      expect(await db`select id from auth.users where id = ${leaver}`).toHaveLength(0);
+      expect(await db`select id from chess.games where id = ${id}`).toHaveLength(0);
+      expect(await db`select id from chess.usage where account = ${leaver}`).toHaveLength(0);
+    } finally {
+      await db.end();
+    }
   });
 });

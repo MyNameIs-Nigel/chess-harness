@@ -30,7 +30,7 @@ describe("resultText", () => {
 
   it("celebrates the human and names the AI", () => {
     expect(resultText(game({ winner: "w", reason: "checkmate" }))).toEqual({
-      title: "You win!",
+      title: "You win",
       detail: "by checkmate",
     });
     expect(resultText(game({ winner: "b", reason: "resignation" })).title).toBe("gpt-5-nano wins");
@@ -38,6 +38,7 @@ describe("resultText", () => {
       title: "Draw",
       detail: "by threefold repetition",
     });
+    expect(resultText(game({ winner: null, reason: "aborted" })).title).toBe("Game aborted");
   });
 });
 

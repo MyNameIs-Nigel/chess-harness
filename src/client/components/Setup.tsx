@@ -1,16 +1,21 @@
+import { ArrowLeftRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PERSONAS } from "../../shared/personas";
-import type {
-  Color,
-  Health,
-  ModelInfo,
-  PersonaId,
-  PlayerConfig,
-  ReasoningEffort,
+import {
+  FREE_MODEL_ID,
+  type Color,
+  type Health,
+  type ModelInfo,
+  type PersonaId,
+  type PlayerConfig,
+  type ReasoningEffort,
 } from "../../shared/types";
-import { auth } from "../auth";
+import type { Account } from "../account";
 import { api } from "../api";
+import { auth } from "../auth";
 import { estimateGameCost, formatUsd } from "../format";
+import { Icon, KIND_ICONS } from "./icons";
+import { usageWords } from "./UsageRing";
 
 type Kind = PlayerConfig["kind"];
 
@@ -25,7 +30,15 @@ interface Seat {
 }
 
 const STORAGE_KEY = "chess-harness:setup";
-const DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
+const DEFAULT_MODEL = auth ? FREE_MODEL_ID : "anthropic/claude-haiku-5.5";
+const KIND_LABELS: Record<Kind, string> = { human: "You", llm: "Model", stockfish: "Stockfish" };
+/** What each curated model is like, from live tests. */
+const BLURBS: Record<string, string> = {
+  [FREE_MODEL_ID]: "OpenRouter picks an available free model each turn, so strength varies",
+  "anthropic/claude-haiku-5.5": "The best banter, and it keeps useful notes",
+  "openai/gpt-6-luna": "Quick and steady",
+  "deepseek/deepseek-v4.1-flash": "The strongest player here, and a slower thinker",
+};
 
 const defaultSeat = (kind: Kind): Seat => ({
   kind,
@@ -62,7 +75,7 @@ function toConfig(seat: Seat): PlayerConfig {
         model: (!auth && seat.customModel.trim()) || seat.model,
         persona: seat.persona,
         showLegalMoves: seat.showLegalMoves,
-        ...(seat.reasoning && { reasoning: seat.reasoning }),
+        ...(!auth && seat.reasoning && { reasoning: seat.reasoning }),
       };
   }
 }
@@ -74,13 +87,17 @@ const price = (m: ModelInfo) =>
       ? "free"
       : `$${m.promptPrice}/$${m.completionPrice} per M`;
 
-export function Setup({ onStart }: { onStart: (id: string) => void }) {
+type Catalog = { models: ModelInfo[]; recommended: string[]; live: boolean };
+
+export function Setup({
+  account,
+  onStart,
+}: {
+  account?: Account | null;
+  onStart: (id: string) => void;
+}) {
   const [seats, setSeats] = useState(loadSeats);
-  const [catalog, setCatalog] = useState<{
-    models: ModelInfo[];
-    recommended: string[];
-    live: boolean;
-  } | null>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [listed, setListed] = useState(true);
   const [starting, setStarting] = useState(false);
@@ -90,10 +107,11 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
     api.models().then(
       (data) => {
         setCatalog(data);
-        const preferred =
-          data.recommended.find((id) => data.models.some((m) => m.id === id)) ??
-          data.models.find((m) => m.id !== "local/random-mover")?.id ??
-          "local/random-mover";
+        const preferred = data.models.some((m) => m.id === DEFAULT_MODEL)
+          ? DEFAULT_MODEL
+          : (data.recommended.find((id) => data.models.some((m) => m.id === id)) ??
+            data.models.find((m) => m.id !== "local/random-mover")?.id ??
+            "local/random-mover");
         setSeats(
           (current) =>
             Object.fromEntries(
@@ -138,22 +156,26 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
   }
 
   const usesLlm = seats.w.kind === "llm" || seats.b.kind === "llm";
+  const premium = account?.premium;
   return (
     <section className="setup">
-      <h1>Pick your fighters</h1>
-      <p className="muted">
-        Every move is graded by Stockfish. Watch the AI think, scheme and occasionally hallucinate a
-        queen.
-      </p>
+      <header className="page-head">
+        <h1>New game</h1>
+        <p className="lede">
+          Choose who sits on each side. Stockfish grades every move, and you can read the model’s
+          notebook while it plans.
+        </p>
+      </header>
       {health && !health.llm && usesLlm && (
         <div className="banner warn">
           Remote models are unavailable. You can still play an offline opponent.
         </div>
       )}
       {catalog && !catalog.live && (
-        <div className="banner">
-          Some model catalogs are unavailable. Select an available opponent.
-        </div>
+        <div className="banner">Some model details are unavailable right now.</div>
+      )}
+      {auth && usesLlm && premium && premium.status !== "available" && premium.status !== "off" && (
+        <div className="banner">{usageWords(premium)}. The free model is always available.</div>
       )}
       <div className="seats">
         {(["w", "b"] as const).map((color) => (
@@ -166,20 +188,20 @@ export function Setup({ onStart }: { onStart: (id: string) => void }) {
           />
         ))}
       </div>
-      {auth && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={listed}
-            onChange={(event) => setListed(event.target.checked)}
-          />
-          List this game in the public lobby
-        </label>
-      )}
       <div className="setup-actions">
         <button className="button ghost" onClick={() => setSeats((s) => ({ w: s.b, b: s.w }))}>
-          ⇄ Swap colours
+          <Icon as={ArrowLeftRight} /> Swap sides
         </button>
+        {auth && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={listed}
+              onChange={(event) => setListed(event.target.checked)}
+            />
+            List in the public lobby
+          </label>
+        )}
         <button
           className="button primary big"
           disabled={
@@ -210,30 +232,25 @@ function SeatCard({
 }: {
   color: Color;
   seat: Seat;
-  catalog: { models: ModelInfo[]; recommended: string[] } | null;
+  catalog: Catalog | null;
   onChange: (patch: Partial<Seat>) => void;
 }) {
   const models = catalog?.models ?? [];
   const byId = new Map(models.map((m) => [m.id, m]));
-  const recommended = (catalog?.recommended ?? [])
-    .map((id) => byId.get(id))
-    .filter((m): m is ModelInfo => !!m);
   const chosen = byId.get(seat.customModel.trim() || seat.model);
 
   return (
     <div className={`seat seat-${color}`}>
-      <h2>
-        <span className="seat-piece">{color === "w" ? "♔" : "♚"}</span>{" "}
+      <h2 className="seat-title">
+        <span className={`swatch swatch-${color}`} aria-hidden="true" />
         {color === "w" ? "White" : "Black"}
       </h2>
-      <div className="segmented" role="radiogroup">
-        {(
-          [
-            ["human", "🧑 You"],
-            ["llm", "🤖 LLM"],
-            ["stockfish", "🐟 Stockfish"],
-          ] as const
-        ).map(([kind, label]) => (
+      <div
+        className="segmented"
+        role="radiogroup"
+        aria-label={`${color === "w" ? "White" : "Black"} player`}
+      >
+        {(["human", "llm", "stockfish"] as const).map((kind) => (
           <button
             key={kind}
             role="radio"
@@ -241,47 +258,66 @@ function SeatCard({
             className={seat.kind === kind ? "active" : ""}
             onClick={() => onChange({ kind })}
           >
-            {label}
+            <Icon as={KIND_ICONS[kind]} /> {KIND_LABELS[kind]}
           </button>
         ))}
       </div>
 
       {seat.kind === "llm" && (
         <div className="fields">
-          <label>
-            Model
-            <select
-              value={seat.model}
-              onChange={(e) => onChange({ model: e.target.value, customModel: "" })}
-            >
-              {!byId.has(seat.model) && <option value={seat.model}>{seat.model}</option>}
-              {recommended.length > 0 && (
-                <optgroup label="Suggested models">
-                  {recommended.map((m) => (
+          {auth ? (
+            <fieldset className="model-list">
+              <legend>Model</legend>
+              {!catalog && <p className="hint">Loading models…</p>}
+              {models.map((m) => {
+                const free = m.promptPrice === 0 && m.completionPrice === 0;
+                return (
+                  <label
+                    key={m.id}
+                    className={`model-option${seat.model === m.id ? " chosen" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name={`model-${color}`}
+                      checked={seat.model === m.id}
+                      onChange={() => onChange({ model: m.id, customModel: "", reasoning: "" })}
+                    />
+                    <span className="model-text">
+                      <span className="model-name">
+                        {m.name}
+                        {!free && <span className="tag">Weekly allowance</span>}
+                      </span>
+                      {BLURBS[m.id] && <span className="hint">{BLURBS[m.id]}</span>}
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          ) : (
+            <>
+              <label>
+                Model
+                <select
+                  value={seat.model}
+                  onChange={(e) => onChange({ model: e.target.value, customModel: "" })}
+                >
+                  {!byId.has(seat.model) && <option value={seat.model}>{seat.model}</option>}
+                  {models.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name} · {price(m)}
                     </option>
                   ))}
-                </optgroup>
-              )}
-              <optgroup label={`Available models (${models.length})`}>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} · {price(m)}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
-          {!auth && (
-            <label>
-              …or a model ID from your configured provider
-              <input
-                placeholder="Model ID"
-                value={seat.customModel}
-                onChange={(e) => onChange({ customModel: e.target.value })}
-              />
-            </label>
+                </select>
+              </label>
+              <label>
+                Or a model ID from your configured provider
+                <input
+                  placeholder="Model ID"
+                  value={seat.customModel}
+                  onChange={(e) => onChange({ customModel: e.target.value })}
+                />
+              </label>
+            </>
           )}
           <div className="row">
             <label>
@@ -297,19 +333,21 @@ function SeatCard({
                 ))}
               </select>
             </label>
-            <label>
-              Reasoning
-              <select
-                value={seat.reasoning}
-                onChange={(e) => onChange({ reasoning: e.target.value as Seat["reasoning"] })}
-                disabled={chosen ? !chosen.reasoning : false}
-              >
-                <option value="">Model default</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-            </label>
+            {!auth && (
+              <label>
+                Reasoning
+                <select
+                  value={seat.reasoning}
+                  onChange={(e) => onChange({ reasoning: e.target.value as Seat["reasoning"] })}
+                  disabled={chosen ? !chosen.reasoning : false}
+                >
+                  <option value="">Model default</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+            )}
           </div>
           <label className="check">
             <input
@@ -317,11 +355,11 @@ function SeatCard({
               checked={seat.showLegalMoves}
               onChange={(e) => onChange({ showLegalMoves: e.target.checked })}
             />
-            Training wheels: show the AI its legal moves
+            Show the model its legal moves
           </label>
-          {chosen && chosen.pricingKnown !== false && (
+          {!auth && chosen && chosen.pricingKnown !== false && (
             <p className="hint">
-              ≈ {formatUsd(estimateGameCost(chosen, Boolean(seat.reasoning)))} per 40-move game
+              About {formatUsd(estimateGameCost(chosen, Boolean(seat.reasoning)))} per 40-move game
             </p>
           )}
         </div>
@@ -330,7 +368,9 @@ function SeatCard({
       {seat.kind === "stockfish" && (
         <div className="fields">
           <label>
-            Skill level: <strong>{seat.skill}</strong> / 20
+            <span className="row-label">
+              Skill level <span className="figure">{seat.skill} / 20</span>
+            </span>
             <input
               type="range"
               min={0}
@@ -339,13 +379,13 @@ function SeatCard({
               onChange={(e) => onChange({ skill: Number(e.target.value) })}
             />
           </label>
-          <p className="hint">Level 0 still beats most LLMs. Level 20 beats everyone.</p>
+          <p className="hint">Level 0 still beats most language models. Level 20 beats everyone</p>
         </div>
       )}
 
       {seat.kind === "human" && (
         <div className="fields">
-          <p className="hint">Drag or click pieces to move. Hints are counted. 😏</p>
+          <p className="hint">Drag or click pieces to move. Hints are counted on the scoresheet</p>
         </div>
       )}
     </div>

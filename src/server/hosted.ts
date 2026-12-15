@@ -8,20 +8,43 @@ import { z } from "zod";
 import type { GameSnapshot, ModelInfo, PlayerConfig } from "../shared/types.js";
 import { ActionSchema, NewGameSchema } from "./app.js";
 import { StockfishAnalyzer, startEnginePlayer } from "./engine/stockfish.js";
-import { ActionError, GameSession } from "./game/session.js";
+import { ActionError, GameSession, playerLabel } from "./game/session.js";
 import { OFFLINE_MODEL_ID } from "./llm/models.js";
 import { hostedModels } from "./hosted-models.js";
 import { RandomMoverClient } from "./llm/random-mover.js";
 import type { LlmClient } from "./llm/types.js";
 
 const uuid = z.uuid();
-const roleChange = z.object({
-  role: z.enum(["guest", "trusted"]),
-  monthlyBudget: z.number().min(0).max(1000),
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+const accountChange = z.object({
+  weeklyLimit: z.number().min(0).max(1000).nullable(),
+  blocked: z.boolean(),
 });
-type Policy = { model: string; guest: boolean; trusted: boolean };
-type Account = { id: string; role: "guest" | "trusted"; monthly_budget: string };
+type Account = {
+  id: string;
+  github: string | null;
+  weekly_limit: string | null;
+  blocked: boolean;
+  created_at: Date;
+  seen_at: Date;
+};
 type Row = { snapshot: GameSnapshot; owner: string; listed: boolean };
+type Totals = { day: string; personal_day: string; minute: string; month: string; week: string };
+export type PremiumStatus = "available" | "used_up" | "paused" | "off" | "blocked";
+
+const MONTH_START = "date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'";
+/** Request counts and spend relevant to one account's next model request. $1 is the account. */
+const TOTALS_SQL = `
+  select
+    count(*) filter (where created_at > now() - interval '24 hours' and provider = 'openrouter' and not paid) as day,
+    count(*) filter (where created_at > now() - interval '24 hours' and account = $1 and not paid) as personal_day,
+    count(*) filter (where created_at > now() - interval '1 minute' and provider = 'openrouter' and not paid) as minute,
+    coalesce(sum(amount) filter (where created_at >= ${MONTH_START}), 0) as month,
+    coalesce(sum(amount) filter (where account = $1 and created_at > now() - interval '7 days'), 0) as week
+  from chess.usage
+  where created_at >= least(${MONTH_START}, now() - interval '7 days')`;
+/** Smallest remaining allowance worth starting a premium request with. */
+const HEADROOM = 0.01;
 
 function fail(status: 400 | 401 | 403 | 404 | 409 | 429 | 503, message: string): never {
   throw new HTTPException(status, { message });
@@ -53,22 +76,28 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
   if (!DATABASE_URL || !VITE_SUPABASE_URL || !VITE_SUPABASE_ANON_KEY)
     throw new Error("Hosted database and account settings are required");
 
-  const dayLimit = z.coerce
-    .number()
-    .int()
-    .positive()
-    .parse(env.OPENROUTER_DAILY_REQUESTS ?? 50);
-  const userLimit = z.coerce
-    .number()
-    .int()
-    .positive()
-    .parse(env.OPENROUTER_USER_DAILY_REQUESTS ?? 30);
-  const globalBudget = z.coerce
-    .number()
-    .min(0)
-    .max(1000)
-    .parse(env.OPENROUTER_MONTHLY_BUDGET ?? 0);
-  const admins = new Set((env.ADMIN_USER_IDS ?? "").split(",").map((s) => s.trim()));
+  const count = (value: string | undefined, fallback: number) =>
+    z.coerce
+      .number()
+      .int()
+      .positive()
+      .parse(value ?? fallback);
+  const dollars = (value: string | undefined, fallback: number) =>
+    z.coerce
+      .number()
+      .min(0)
+      .max(1000)
+      .parse(value ?? fallback);
+  const dayLimit = count(env.OPENROUTER_DAILY_REQUESTS, 50);
+  const userLimit = count(env.OPENROUTER_USER_DAILY_REQUESTS, 30);
+  const globalBudget = dollars(env.OPENROUTER_MONTHLY_BUDGET, 0);
+  const defaultWeekly = dollars(env.USER_WEEKLY_LIMIT, 2);
+  const admins = new Set(
+    (env.ADMIN_USER_IDS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
   const sql = postgres(DATABASE_URL, {
     prepare: false,
     max: 8,
@@ -104,34 +133,68 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
     return c.json({ error: "Chess service unavailable" }, 503);
   });
 
-  async function identity(c: Context, required: true): Promise<string>;
-  async function identity(c: Context, required?: false): Promise<string | null>;
+  type Identity = { id: string; github: string | null };
+  async function identity(c: Context, required: true): Promise<Identity>;
+  async function identity(c: Context, required?: false): Promise<Identity | null>;
   async function identity(c: Context, required = false) {
     const token = c.req.header("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
     if (token) {
       const { data, error } = await auth.auth.getClaims(token);
-      if (!error && data?.claims.sub) return data.claims.sub;
+      if (!error && data?.claims.sub) {
+        const meta = data.claims.user_metadata as
+          { user_name?: unknown; preferred_username?: unknown } | undefined;
+        const name = meta?.user_name ?? meta?.preferred_username;
+        return {
+          id: data.claims.sub,
+          github: typeof name === "string" ? name.slice(0, 100) : null,
+        };
+      }
     }
     if (required) fail(401, "Sign in to play");
     return null;
   }
+  async function requireAdmin(c: Context) {
+    const who = await identity(c, true);
+    if (!admins.has(who.id)) fail(403, "Admin access required");
+    return who;
+  }
 
-  async function account(id: string) {
-    await sql`insert into chess.accounts (id) values (${id}) on conflict do nothing`;
-    const [row] = await sql<Account[]>`select * from chess.accounts where id = ${id}`;
+  async function account({ id, github }: Identity) {
+    const [row] = await sql<Account[]>`
+      insert into chess.accounts (id, github) values (${id}, ${github})
+      on conflict (id) do update
+        set seen_at = now(), github = coalesce(excluded.github, chess.accounts.github)
+      returning *`;
     return row!;
   }
 
-  const modelPolicy = () => sql<Policy[]>`select * from chess.model_policy`;
-  const allowed = (model: ModelInfo, policies: Policy[], acct?: Account) => {
-    const free = modelRoutes.free(model);
-    const role = acct?.role ?? "guest";
-    const rule = policies.find((entry) => entry.model === model.id);
-    return (
-      (rule?.[role] ?? free) &&
-      (free || (role === "trusted" && Number(acct?.monthly_budget) > 0 && globalBudget > 0))
-    );
-  };
+  async function totals(db: { unsafe: typeof sql.unsafe }, owner: string) {
+    const [row] = await db.unsafe<Totals[]>(TOTALS_SQL, [owner]);
+    return { ...row!, week: Number(row!.week), month: Number(row!.month) };
+  }
+  const weeklyLimit = (acct: Account) =>
+    acct.weekly_limit === null ? defaultWeekly : Number(acct.weekly_limit);
+  function premium(acct: Account, spend: { week: number; month: number }) {
+    const limit = weeklyLimit(acct);
+    const used = limit > 0 ? Math.min(1, spend.week / limit) : 0;
+    const status: PremiumStatus = acct.blocked
+      ? "blocked"
+      : limit <= 0 || globalBudget <= 0
+        ? "off"
+        : spend.month + HEADROOM > globalBudget
+          ? "paused"
+          : spend.week + HEADROOM > limit
+            ? "used_up"
+            : "available";
+    return { status, used: Math.round(used * 100) / 100 };
+  }
+  const allowed = (model: ModelInfo, acct: Account, status: PremiumStatus) =>
+    !acct.blocked && (modelRoutes.free(model) || status === "available");
+  async function allowedModels(acct: Account) {
+    const [{ models }, spend] = await Promise.all([modelRoutes.catalog(), totals(sql, acct.id)]);
+    const { status } = premium(acct, spend);
+    return models.filter((m) => allowed(m, acct, status));
+  }
 
   function modelClient(owner: string): LlmClient {
     return {
@@ -140,10 +203,14 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
         if (req.model !== OFFLINE_MODEL_ID && !route)
           fail(503, "This provider or model is unavailable");
         const paid = route?.paid ?? false;
-        const maxTokens = Math.min(req.maxTokens ?? 1024, 1024);
+        // Free models cost nothing per token, and many reason at length before
+        // calling a tool, so they get more room than paid ones.
+        const tokenCap = route && !paid ? 3072 : 1024;
+        const maxTokens = Math.min(req.maxTokens ?? tokenCap, tokenCap);
         const inputBytes = Buffer.byteLength(JSON.stringify([req.messages, req.tools]));
         if (inputBytes > 48_000)
           throw new Error("The model request exceeded the hosted context limit.");
+        // Bytes overcount tokens, so this reservation is conservative.
         const estimate =
           route && paid
             ? (inputBytes + 2048) * route.price.prompt + maxTokens * route.price.completion
@@ -154,41 +221,28 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
         await ledger.begin(async (tx) => {
           await tx`select pg_advisory_xact_lock(823401)`;
           const [acct] = await tx<Account[]>`select * from chess.accounts where id = ${owner}`;
-          const [rule] = await tx<
-            Policy[]
-          >`select * from chess.model_policy where model = ${req.model}`;
-          const role = acct?.role ?? "guest";
-          if (!(rule?.[role] ?? !paid) || (paid && role !== "trusted"))
-            fail(403, "This model is no longer available for this account");
+          if (!acct || acct.blocked) fail(403, "This account can no longer use models");
           if (!route) return;
-          const [usage] = await tx`
-          select
-            count(*) filter (where created_at > now() - interval '24 hours' and provider = 'openrouter' and not paid) as day,
-            count(*) filter (where created_at > now() - interval '24 hours' and account = ${owner}) as personal_day,
-            count(*) filter (where created_at > now() - interval '1 minute' and provider = 'openrouter' and not paid) as minute
-          from chess.usage
-          where created_at >= least(date_trunc('month', now() at time zone 'UTC') at time zone 'UTC', now() - interval '24 hours')
-        `;
-          // Exclude the previous month's rolling rate-limit window from spend.
-          const [spend] = await tx`
-          select coalesce(sum(amount), 0) as total,
-            coalesce(sum(amount) filter (where account = ${owner}), 0) as personal
-          from chess.usage
-          where created_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'
-        `;
+          const spend = await totals(tx, owner);
           if (
-            Number(usage?.personal_day) >= userLimit ||
-            (!paid &&
-              route.provider === "openrouter" &&
-              (Number(usage?.day) >= dayLimit || Number(usage?.minute) >= 20))
+            !paid &&
+            (Number(spend.personal_day) >= userLimit ||
+              (route.provider === "openrouter" &&
+                (Number(spend.day) >= dayLimit || Number(spend.minute) >= 20)))
           )
-            fail(429, "The model request limit has been reached. Try again later.");
-          if (
-            paid &&
-            (Number(spend?.personal) + reserved > Number(acct?.monthly_budget) ||
-              Number(spend?.total) + reserved > globalBudget)
-          )
-            fail(429, "The monthly model budget has been reached.");
+            fail(429, "The free model is busy right now. Try again later.");
+          if (paid) {
+            if (spend.month + reserved > globalBudget)
+              fail(
+                429,
+                "Premium models are paused for the rest of the month. The free model still works.",
+              );
+            if (spend.week + reserved > weeklyLimit(acct))
+              fail(
+                429,
+                "This week’s premium allowance is used up. Switch to the free model to keep playing.",
+              );
+          }
           await tx`insert into chess.usage (id, account, paid, amount, provider)
                  values (${usageId}, ${owner}, ${paid}, ${reserved}, ${route.provider})`;
         });
@@ -243,60 +297,123 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
       stockfish: true,
     }),
   );
+
   app.get("/api/account", async (c) => {
-    const id = await identity(c, true);
-    await account(id);
-    return c.json({ id, admin: admins.has(id) });
+    const who = await identity(c, true);
+    const acct = await account(who);
+    return c.json({
+      id: acct.id,
+      github: acct.github,
+      admin: admins.has(acct.id),
+      blocked: acct.blocked,
+      premium: premium(acct, await totals(sql, acct.id)),
+    });
+  });
+  app.get("/api/account/export", async (c) => {
+    const { id } = await identity(c, true);
+    const [acct] = await sql<Account[]>`select * from chess.accounts where id = ${id}`;
+    const games = await sql`select id, listed, created_at, snapshot from chess.games
+      where owner = ${id} order by created_at desc`;
+    const usage = await sql`select amount, paid, provider, created_at from chess.usage
+      where account = ${id} order by created_at desc`;
+    c.header("Content-Disposition", 'attachment; filename="llm-chess-data.json"');
+    return c.json({ exportedAt: new Date().toISOString(), account: acct ?? null, games, usage });
+  });
+  app.delete("/api/account", async (c) => {
+    const { id } = await identity(c, true);
+    await sql.begin(async (tx) => {
+      // Keep spend totals for the site-wide budget, without the account.
+      await tx`update chess.usage set account = ${NIL_UUID} where account = ${id}`;
+      await tx`delete from chess.accounts where id = ${id}`;
+      await tx`delete from auth.users where id = ${id}`;
+    });
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/admin/overview", async (c) => {
+    await requireAdmin(c);
+    const [[stats], spend, { models, live }] = await Promise.all([
+      sql`select
+          (select count(*) from chess.accounts) as accounts,
+          (select count(*) from chess.accounts where seen_at > now() - interval '7 days') as active_week,
+          (select count(*) from chess.accounts where blocked) as blocked,
+          (select count(*) from chess.games where created_at > now() - interval '24 hours') as games_day,
+          (select count(*) from chess.games where created_at > now() - interval '7 days') as games_week`,
+      totals(sql, NIL_UUID),
+      modelRoutes.catalog(),
+    ]);
+    return c.json({
+      accounts: Number(stats!.accounts),
+      activeWeek: Number(stats!.active_week),
+      blocked: Number(stats!.blocked),
+      gamesDay: Number(stats!.games_day),
+      gamesWeek: Number(stats!.games_week),
+      monthSpend: spend.month,
+      freeRequestsDay: Number(spend.day),
+      settings: {
+        monthlyBudget: globalBudget,
+        defaultWeeklyLimit: defaultWeekly,
+        freeDailyRequests: dayLimit,
+        userDailyRequests: userLimit,
+      },
+      catalogLive: live,
+      models: models.map((m) => ({
+        id: m.id,
+        name: m.name,
+        free: modelRoutes.free(m),
+        promptPrice: m.promptPrice,
+        completionPrice: m.completionPrice,
+        pricingKnown: m.pricingKnown !== false,
+      })),
+    });
   });
   app.get("/api/admin/accounts", async (c) => {
-    if (!admins.has(await identity(c, true))) fail(403, "Admin access required");
-    return c.json(await sql<Account[]>`select * from chess.accounts order by id limit 100`);
+    await requireAdmin(c);
+    const q = (c.req.query("q") ?? "").trim().slice(0, 100);
+    const rows = await sql<(Account & { week: string; month: string; games: string })[]>`
+      select a.*, coalesce(u.week, 0) as week, coalesce(u.month, 0) as month,
+        coalesce(g.games, 0) as games
+      from chess.accounts a
+      left join lateral (
+        select sum(amount) filter (where created_at > now() - interval '7 days') as week,
+          sum(amount) filter (where created_at >= ${sql.unsafe(MONTH_START)}) as month
+        from chess.usage
+        where account = a.id and created_at >= least(${sql.unsafe(MONTH_START)}, now() - interval '7 days')
+      ) u on true
+      left join lateral (select count(*) as games from chess.games where owner = a.id) g on true
+      where ${q ? sql`(a.github ilike ${"%" + q.replace(/[\\%_]/g, "\\$&") + "%"} or a.id::text = ${q})` : sql`true`}
+      order by a.seen_at desc
+      limit 200`;
+    return c.json(
+      rows.map((row) => ({
+        id: row.id,
+        github: row.github,
+        admin: admins.has(row.id),
+        blocked: row.blocked,
+        weeklyLimit: row.weekly_limit === null ? null : Number(row.weekly_limit),
+        effectiveLimit: weeklyLimit(row),
+        weekSpend: Number(row.week),
+        monthSpend: Number(row.month),
+        games: Number(row.games),
+        createdAt: row.created_at,
+        seenAt: row.seen_at,
+      })),
+    );
   });
   app.put("/api/admin/accounts/:id", async (c) => {
-    if (!admins.has(await identity(c, true))) fail(403, "Admin access required");
+    await requireAdmin(c);
     const id = uuid.parse(c.req.param("id"));
-    const { role, monthlyBudget } = roleChange.parse(await c.req.json());
-    const updated = await sql`update chess.accounts set role = ${role},
-      monthly_budget = ${role === "trusted" ? monthlyBudget : 0} where id = ${id} returning id`;
+    const { weeklyLimit: limit, blocked } = accountChange.parse(await c.req.json());
+    const updated = await sql`update chess.accounts
+      set weekly_limit = ${limit}, blocked = ${blocked} where id = ${id} returning id`;
     if (!updated.length) fail(404, "Account not found");
     return c.json({ ok: true });
   });
-  app.get("/api/admin/models", async (c) => {
-    if (!admins.has(await identity(c, true))) fail(403, "Admin access required");
-    const [catalog, policies] = await Promise.all([modelRoutes.catalog(), modelPolicy()]);
-    return c.json(
-      catalog.models.map((model) => {
-        const free = modelRoutes.free(model);
-        const rule = policies.find((item) => item.model === model.id);
-        return {
-          id: model.id,
-          name: model.name,
-          free,
-          guest: free && (rule?.guest ?? true),
-          trusted: rule?.trusted ?? free,
-        };
-      }),
-    );
-  });
-  app.put("/api/admin/models", async (c) => {
-    if (!admins.has(await identity(c, true))) fail(403, "Admin access required");
-    const rule = z
-      .object({ model: z.string().min(1).max(200), guest: z.boolean(), trusted: z.boolean() })
-      .parse(await c.req.json());
-    const { models } = await modelRoutes.catalog();
-    const model = models.find((item) => item.id === rule.model);
-    if (!model || (rule.guest && !modelRoutes.free(model)))
-      fail(400, "Guests can only use free models");
-    await sql`insert into chess.model_policy (model, guest, trusted)
-      values (${rule.model}, ${rule.guest}, ${rule.trusted})
-      on conflict (model) do update set guest = excluded.guest, trusted = excluded.trusted`;
-    return c.json({ ok: true });
-  });
+
   app.get("/api/models", async (c) => {
-    const id = await identity(c);
-    const acct = id ? await account(id) : undefined;
-    const [result, policies] = await Promise.all([modelRoutes.catalog(), modelPolicy()]);
-    const models = result.models.filter((m) => allowed(m, policies, acct));
+    const who = await identity(c);
+    const result = await modelRoutes.catalog();
+    const models = who ? await allowedModels(await account(who)) : result.models;
     return c.json({
       ...result,
       models,
@@ -307,32 +424,35 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
     });
   });
   app.get("/api/games", async (c) => {
-    const id = await identity(c);
+    const who = await identity(c);
     const mine = c.req.query("mine") === "1";
-    if (mine && !id) fail(401, "Sign in to see your games");
+    if (mine && !who) fail(401, "Sign in to see your games");
     const games = await sql`
       select id, snapshot->>'status' as status,
+        snapshot->'result'->>'reason' as reason,
         snapshot->'players'->'w'->>'label' as white,
         snapshot->'players'->'b'->>'label' as black
       from chess.games
-      where ${mine ? sql`owner = ${id}` : sql`listed`}
+      where ${
+        mine
+          ? sql`owner = ${who!.id}`
+          : sql`listed and coalesce(snapshot->'result'->>'reason', '') <> 'aborted'`
+      }
       order by ${mine ? sql`created_at desc` : sql`(snapshot->>'status' = 'playing') desc, created_at desc`}
       limit 30
     `;
     return c.json(games);
   });
   app.post("/api/games", async (c) => {
-    const owner = await identity(c, true);
-    const acct = await account(owner);
+    const acct = await account(await identity(c, true));
+    if (acct.blocked) fail(403, "This account can no longer start games");
+    const owner = acct.id;
     const { white, black, listed } = NewGameSchema.extend({
       listed: z.boolean().default(true),
     }).parse(await c.req.json());
-    const [{ models }, policies] = await Promise.all([modelRoutes.catalog(), modelPolicy()]);
+    const models = await allowedModels(acct);
     for (const player of [white, black]) {
-      if (
-        player.kind === "llm" &&
-        !models.some((m) => m.id === player.model && allowed(m, policies, acct))
-      )
+      if (player.kind === "llm" && !models.some((m) => m.id === player.model))
         fail(400, "Select an available model");
     }
     const id = randomUUID();
@@ -353,10 +473,10 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
     const viewer = await identity(c);
     const [row] = await sql<Row[]>`select * from chess.games where id = ${id}`;
     if (!row) fail(404, "Game not found");
-    return c.json(publicGame(row.snapshot, row.owner === viewer));
+    return c.json(publicGame(row.snapshot, row.owner === viewer?.id));
   });
   app.post("/api/games/:id/actions", async (c) => {
-    const owner = await identity(c, true);
+    const { id: owner } = await identity(c, true);
     const id = uuid.parse(c.req.param("id"));
     const action = z
       .union([
@@ -396,14 +516,10 @@ export function createHostedApp(env: NodeJS.ProcessEnv) {
         if (previous.status === "over" || player.config.kind !== "llm")
           fail(400, "Only active model players can switch models");
         const [acct] = await tx<Account[]>`select * from chess.accounts where id = ${owner}`;
-        const [{ models }, policies] = await Promise.all([
-          modelRoutes.catalog(),
-          tx<Policy[]>`select * from chess.model_policy`,
-        ]);
-        if (!models.some((model) => model.id === action.model && allowed(model, policies, acct)))
+        if (!acct || !(await allowedModels(acct)).some((model) => model.id === action.model))
           fail(400, "Select an available model");
         player.config = { ...player.config, model: action.model, reasoning: undefined };
-        player.label = action.model.split("/").pop()!;
+        player.label = playerLabel(player.config);
         if (previous.turn === action.color) previous.error = null;
         previous.version++;
         await tx`update chess.games set snapshot = ${sql.json(previous as never)} where id = ${id}`;
