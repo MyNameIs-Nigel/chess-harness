@@ -54,16 +54,25 @@ describe("GameSession: human vs LLM", () => {
     expect(s.moves[1]!.analysis?.accuracy).toBeGreaterThan(90);
   });
 
-  it("delivers human chat to the LLM on its next turn only once", async () => {
-    const bot = new ScriptedLlm([move("e5"), move("Nc6")]);
+  it("replies before a move and continues the conversation after resignation", async () => {
+    const bot = new ScriptedLlm([
+      { content: "I am ready." },
+      { content: "Good game!" },
+      { content: "Rematch?" },
+    ]);
     const g = game({ w: human, b: llm }, { llm: bot });
     await g.act({ type: "chat", text: "prepare to lose" });
-    await g.act({ type: "move", move: "e4" });
-    await waitFor(g, plies(2));
-    await g.act({ type: "move", move: "Nf3" });
-    await waitFor(g, plies(4));
-    expect(bot.prompt(0)).toContain('White says: "prepare to lose"');
-    expect(bot.prompt(1)).not.toContain("prepare to lose");
+    await waitFor(g, (s) => s.chat.length === 2);
+    expect(bot.requests[0]!.tools).toEqual([]);
+    expect(bot.requests[0]!.messages).toContainEqual({ role: "user", content: "prepare to lose" });
+    await g.act({ type: "resign" });
+    await waitFor(g, (s) => s.chat.length === 3);
+    expect(bot.requests[1]!.messages[0]!.content).toContain("You won.");
+    await g.act({ type: "chat", text: "well played" });
+    const final = await waitFor(g, (s) => s.chat.length === 5);
+    expect(final.chat.at(-1)?.text).toBe("Rematch?");
+    expect(final.moves).toHaveLength(0);
+    expect(final.result).toEqual({ winner: "b", reason: "resignation" });
   });
 
   it("reminds the LLM of its own last line so the banter stays fresh", async () => {
@@ -84,7 +93,7 @@ describe("GameSession: human vs LLM", () => {
     await expect(g.act({ type: "move", move: "d4" })).rejects.toThrow("not your turn");
     await expect(g.act({ type: "accept_draw" })).rejects.toThrow(ActionError);
     await g.act({ type: "resign" });
-    await expect(g.act({ type: "chat", text: "hi" })).rejects.toThrow("over");
+    await expect(g.act({ type: "move", move: "d4" })).rejects.toThrow("over");
   });
 
   it("detects checkmate", async () => {

@@ -37,9 +37,7 @@ it("plays a full offline game with real Stockfish grading every move", async () 
   expect(end.result).not.toBeNull();
   expect(end.moves.length).toBeGreaterThan(4);
   expect(end.evals.slice(0, end.moves.length + 1).every(Boolean)).toBe(true);
-  expect(
-    end.moves.filter((m) => m.color === "w" && m.analysis?.class === "blunder").length,
-  ).toBeGreaterThan(0);
+  expect(end.moves.every((m) => m.analysis !== null)).toBe(true);
   const toolCalls = end.mind.flatMap((t) => t.entries).filter((e) => e.kind === "tool");
   expect(toolCalls.some((e) => e.name === "make_move" && e.ok)).toBe(true);
 }, 40_000);

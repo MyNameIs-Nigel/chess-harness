@@ -1,5 +1,7 @@
 import { Chess, type Square } from "chess.js";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import type { Color, MoveClass } from "../../shared/types";
+import { BADGES } from "../format";
 import { Chessboard, type Arrow } from "react-chessboard";
 
 interface Props {
@@ -7,6 +9,8 @@ interface Props {
   orientation: "white" | "black";
   /** The human may move the side to move. */
   interactive: boolean;
+  premoveColor?: Color | null;
+  moveBadge?: { square: string; category: MoveClass };
   lastMove: { from: string; to: string } | null;
   arrows: Arrow[];
   onMove: (uci: string) => void;
@@ -15,8 +19,24 @@ interface Props {
 const PROMOTIONS = ["q", "r", "b", "n"] as const;
 const GLYPH: Record<string, string> = { q: "♛", r: "♜", b: "♝", n: "♞" };
 
-export function Board({ fen, orientation, interactive, lastMove, arrows, onMove }: Props) {
+export function Board({
+  fen,
+  orientation,
+  interactive,
+  premoveColor,
+  moveBadge,
+  lastMove,
+  arrows,
+  onMove,
+}: Props) {
   const chess = useMemo(() => new Chess(fen), [fen]);
+  const preview = useMemo(() => {
+    if (!premoveColor) return chess;
+    const parts = fen.split(" ");
+    parts[1] = premoveColor;
+    parts[3] = "-";
+    return new Chess(parts.join(" "));
+  }, [chess, fen, premoveColor]);
   const [selected, setSelected] = useState<Square | null>(null);
   const [promotion, setPromotion] = useState<{ from: Square; to: Square } | null>(null);
 
@@ -26,12 +46,12 @@ export function Board({ fen, orientation, interactive, lastMove, arrows, onMove 
   }, [fen, interactive]);
 
   const targets = useMemo(
-    () => (selected ? chess.moves({ square: selected, verbose: true }) : []),
-    [chess, selected],
+    () => (selected ? preview.moves({ square: selected, verbose: true }) : []),
+    [preview, selected],
   );
 
   function attempt(from: Square, to: Square): "moved" | "promoting" | null {
-    const candidates = chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
+    const candidates = preview.moves({ square: from, verbose: true }).filter((m) => m.to === to);
     if (!candidates.length) return null;
     setSelected(null);
     if (candidates.some((m) => m.promotion)) {
@@ -66,7 +86,7 @@ export function Board({ fen, orientation, interactive, lastMove, arrows, onMove 
     };
   }
 
-  const mine = (pieceType: string) => interactive && pieceType[0] === chess.turn();
+  const mine = (pieceType: string) => interactive && pieceType[0] === preview.turn();
 
   return (
     <div className="board">
@@ -78,7 +98,9 @@ export function Board({ fen, orientation, interactive, lastMove, arrows, onMove 
           allowDragging: interactive,
           canDragPiece: ({ piece }) => mine(piece.pieceType),
           onPieceDrop: ({ sourceSquare, targetSquare }) =>
-            !!targetSquare && attempt(sourceSquare as Square, targetSquare as Square) === "moved",
+            !!targetSquare &&
+            attempt(sourceSquare as Square, targetSquare as Square) === "moved" &&
+            !premoveColor,
           onSquareClick: ({ square, piece }) => {
             if (!interactive) return;
             if (selected && attempt(selected, square as Square)) return;
@@ -93,12 +115,30 @@ export function Board({ fen, orientation, interactive, lastMove, arrows, onMove 
           animationDurationInMs: 180,
         }}
       />
+      {moveBadge &&
+        (() => {
+          const file = moveBadge.square.charCodeAt(0) - 97;
+          const rank = Number(moveBadge.square[1]) - 1;
+          const col = orientation === "white" ? file : 7 - file;
+          const row = orientation === "white" ? 7 - rank : rank;
+          const badge = BADGES[moveBadge.category];
+          return (
+            <span
+              className={`board-badge badge badge-${moveBadge.category}`}
+              title={badge.label}
+              aria-label={badge.label}
+              style={{ top: `${row * 12.5}%`, left: `${col * 12.5 + 11.5}%` }}
+            >
+              {badge.icon}
+            </span>
+          );
+        })()}
       {promotion && (
         <div className="promotion" role="dialog" aria-label="Choose promotion piece">
           {PROMOTIONS.map((p) => (
             <button
               key={p}
-              className={chess.turn() === "w" ? "white-piece" : "black-piece"}
+              className={preview.turn() === "w" ? "white-piece" : "black-piece"}
               onClick={() => {
                 onMove(promotion.from + promotion.to + p);
                 setPromotion(null);

@@ -53,6 +53,8 @@ export interface MoveRecord {
 }
 
 export interface ChatMessage {
+  /** Label at the time of the message, retained when a model is replaced. */
+  speaker?: string;
   color: Color;
   text: string;
   ply: number;
@@ -103,6 +105,8 @@ export interface PlayerInfo {
 
 export interface GameSnapshot {
   id: string;
+  /** Hosted games explicitly identify whether this viewer owns the game. */
+  canPlay?: boolean;
   /** Increments on every change, so clients can drop stale snapshots. */
   version: number;
   players: Record<Color, PlayerInfo>;
@@ -158,6 +162,7 @@ export interface ModelInfo {
 export type LlmProvider = "openrouter" | "openai" | "anthropic" | "ollama" | "compatible";
 
 export interface Health {
+  hosted?: boolean;
   openrouter: boolean;
   provider: LlmProvider;
   llm: boolean;

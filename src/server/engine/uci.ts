@@ -100,7 +100,22 @@ export class UciEngine {
   private until(match: (line: string) => boolean): Promise<void> {
     if (this.exited) return Promise.reject(new Error("Engine has exited"));
     return new Promise((resolve, reject) => {
-      this.waiter = { match, resolve, reject };
+      const timer = setTimeout(() => {
+        this.waiter = null;
+        this.proc.kill();
+        reject(new Error("Stockfish did not respond within 8 seconds"));
+      }, 8000);
+      this.waiter = {
+        match,
+        resolve: () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      };
     });
   }
 

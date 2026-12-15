@@ -1,0 +1,17 @@
+{
+  "framework": "vite",
+  "outputDirectory": "dist/client",
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 60,
+      "includeFiles": "node_modules/stockfish/bin/stockfish-*-lite-single.{js,wasm}",
+      "excludeFiles": "node_modules/stockfish/bin/{stockfish-19.wasm,stockfish-19.js,stockfish-19-single.*,stockfish-19-lite.*,stockfish-19-asm.js}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api"
+    }
+  ]
+}

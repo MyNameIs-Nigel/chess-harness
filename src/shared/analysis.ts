@@ -1,4 +1,4 @@
-import type { Color, MoveAnalysis, MoveClass, MoveRecord, PositionEval, Score } from "./types";
+import type { Color, MoveAnalysis, MoveClass, MoveRecord, PositionEval, Score } from "./types.js";
 
 /** Lichess win% model: centipawns (side-to-move POV) → winning chances 0..100. */
 export function winPercent(score: Score): number {

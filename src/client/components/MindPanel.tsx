@@ -84,10 +84,15 @@ export function MindPanel({
             <pre>{game.notes[c] || "(empty)"}</pre>
           </div>
         ))}
-        {game.mind.map((turn) => (
-          <div key={`${turn.ply}-${turn.color}`} className={`turn turn-${turn.color}`}>
+        {game.mind.map((turn, index) => (
+          <div key={`${turn.ply}-${turn.color}-${index}`} className={`turn turn-${turn.color}`}>
             <div className="turn-title">
-              Move {Math.ceil(turn.ply / 2)} · {game.players[turn.color].label}
+              {turn.entries.some(
+                (entry) => entry.kind === "error" && entry.text.startsWith("Table talk:"),
+              )
+                ? "Table talk"
+                : `Move ${Math.ceil(turn.ply / 2)}`}{" "}
+              · {game.players[turn.color].label}
               {!turn.done && <span className="dots" />}
             </div>
             {turn.entries.map((e, i) => (

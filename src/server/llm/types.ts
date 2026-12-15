@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from "../../shared/types";
+import type { ReasoningEffort } from "../../shared/types.js";
 
 export interface ToolCall {
   id: string;
@@ -29,6 +29,7 @@ export interface CompletionRequest {
   model: string;
   messages: LlmMessage[];
   tools: ToolSpec[];
+  maxTokens?: number;
   reasoning?: ReasoningEffort;
   signal?: AbortSignal;
 }

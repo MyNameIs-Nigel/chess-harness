@@ -1,7 +1,7 @@
 import type { Chess, Move } from "chess.js";
-import { playMove } from "../chess/moves";
-import type { ToolSpec } from "../llm/types";
-import { NOTES_LIMIT } from "./prompt";
+import { playMove } from "../chess/moves.js";
+import type { ToolSpec } from "../llm/types.js";
+import { NOTES_LIMIT } from "./prompt.js";
 
 export type TurnDecision =
   | { type: "move"; move: Move; say?: string; offerDraw: boolean }
@@ -74,7 +74,7 @@ export function executeTool(name: string, rawArgs: string, state: ToolState): To
   let args: Record<string, unknown>;
   try {
     args = rawArgs.trim() ? (JSON.parse(rawArgs) as Record<string, unknown>) : {};
-    if (typeof args !== "object" || args === null) throw new Error();
+    if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error();
   } catch {
     return {
       ok: false,
@@ -85,7 +85,11 @@ export function executeTool(name: string, rawArgs: string, state: ToolState): To
 
   switch (name) {
     case "make_move": {
-      if (typeof args.move !== "string") return { ok: false, result: 'Error: "move" is required.' };
+      if (typeof args.move !== "string")
+        return {
+          ok: false,
+          result: 'Error: "move" must be a SAN or UCI string, for example {"move":"Nf3"}.',
+        };
       const move = playMove(state.chess, args.move);
       if (!move) {
         const check = state.chess.inCheck() ? " You are in check." : "";
@@ -103,7 +107,10 @@ export function executeTool(name: string, rawArgs: string, state: ToolState): To
     }
     case "write_notes": {
       if (typeof args.notes !== "string")
-        return { ok: false, result: 'Error: "notes" is required.' };
+        return {
+          ok: false,
+          result: 'Error: "notes" must be a string containing the replacement notebook.',
+        };
       state.notes = args.notes.slice(0, NOTES_LIMIT);
       const cut = args.notes.length > NOTES_LIMIT ? ` (truncated to ${NOTES_LIMIT} chars)` : "";
       return { ok: true, result: `Notes saved${cut}. Now make your move.` };

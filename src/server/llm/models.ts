@@ -1,6 +1,6 @@
-import { anthropicHeaders } from "./anthropic";
-import type { ProviderConfig } from "./provider";
-import type { ModelInfo } from "../../shared/types";
+import { anthropicHeaders } from "./anthropic.js";
+import type { ProviderConfig } from "./provider.js";
+import type { ModelInfo } from "../../shared/types.js";
 
 export const OFFLINE_MODEL_ID = "local/random-mover";
 
